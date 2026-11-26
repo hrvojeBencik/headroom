@@ -28,7 +28,12 @@ public struct SizeCalculator: Sendable {
         .totalFileAllocatedSizeKey, .fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey, .contentModificationDateKey,
     ]
 
-    public init() {}
+    private let onEntriesVisited: (@Sendable (Int) -> Void)?
+
+    public init() { onEntriesVisited = nil }
+
+    /// Test hook: called every `checkInterval` entries, just before the cancellation check.
+    init(onEntriesVisited: (@Sendable (Int) -> Void)?) { self.onEntriesVisited = onEntriesVisited }
 
     public func measure(_ url: URL) async throws -> FolderMeasurement {
         try Task.checkCancellation()
@@ -43,7 +48,7 @@ public struct SizeCalculator: Sendable {
         }
         switch info.st_mode & S_IFMT {
         case S_IFLNK: throw MeasureError.missing(path)  // dangling root link
-        case S_IFDIR: return try Self.walk(root, path: path)
+        case S_IFDIR: return try walk(root, path: path)
         default: return try Self.single(root, path: path)
         }
     }
@@ -55,19 +60,23 @@ public struct SizeCalculator: Sendable {
         return total.measurement
     }
 
-    private static func walk(_ root: URL, path: String) throws -> FolderMeasurement {
+    private func walk(_ root: URL, path: String) throws -> FolderMeasurement {
         guard let dir = opendir(path) else { throw MeasureError.unreadable(path) }
         closedir(dir)
         guard let enumerator = FileManager.default.enumerator(
-            at: root, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in true }
+            at: root, includingPropertiesForKeys: Self.keys, options: [], errorHandler: { _, _ in true }
         ) else { throw MeasureError.unreadable(path) }
 
+        let keySet = Set(Self.keys)
         var total = Totals()
         var seen = 0
         for case let item as URL in enumerator {
             seen += 1
-            if seen % checkInterval == 0 { try Task.checkCancellation() }
-            guard let values = try? item.resourceValues(forKeys: Set(keys)) else { continue }
+            if seen % Self.checkInterval == 0 {
+                onEntriesVisited?(seen)
+                try Task.checkCancellation()
+            }
+            guard let values = try? item.resourceValues(forKeys: keySet) else { continue }
             total.add(values)
         }
         try Task.checkCancellation()

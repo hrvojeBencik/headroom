@@ -105,10 +105,39 @@ import Testing
         let elapsed = try await clock.measure { count = try await SizeCalculator().measure(big).fileCount }
         #expect(count == 20_000)
         #expect(elapsed < .seconds(3))
-
-        let task = Task { try await SizeCalculator().measure(big) }
-        try await Task.sleep(for: .milliseconds(20)); task.cancel()
-        let cancelledAt = clock.now; _ = try? await task.value
-        #expect(clock.now - cancelledAt < .milliseconds(500))
     }
+
+    @Test func preCancelledTaskThrowsCancellation() async throws {
+        let home = TempHome(); defer { home.remove() }
+        for f in 0..<10 { home.file("big/f\(f)", bytes: 10) }
+        let big = home.root.appending(path: "big")
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await SizeCalculator().measure(big)
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    @Test func cancelsMidWalk() async throws {
+        let home = TempHome(); defer { home.remove() }
+        for d in 0..<5 {
+            for f in 0..<400 { home.file("big/d\(d)/f\(f)", bytes: 10) }
+        }
+        let big = home.root.appending(path: "big")
+        let calls = Counter()
+        let calculator = SizeCalculator(onEntriesVisited: { _ in
+            calls.increment()
+            withUnsafeCurrentTask { $0?.cancel() }
+        })
+        let task = Task { try await calculator.measure(big) }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(calls.value == 1)
+    }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func increment() { lock.lock(); count += 1; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return count }
 }
