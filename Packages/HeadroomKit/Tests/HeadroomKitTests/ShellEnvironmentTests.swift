@@ -29,4 +29,11 @@ struct ShellEnvironmentTests {
         #expect(env.searchPath.contains("/usr/bin"))
         #expect(env.searchPath.contains("/usr/local/go/bin"))
     }
+
+    @Test func homeWithSpaceAndAccentIsKeptVerbatim() {
+        let env = ShellEnvironment.merged(loginPath: "/usr/bin", home: URL(filePath: "/Users/José Smith"))
+        #expect(env.searchPath.contains("/Users/José Smith/.docker/bin"))
+        #expect(env.searchPath.contains("/Users/José Smith/Library/pnpm"))
+        #expect(env.pathVariable.contains("/Users/José Smith/Library/pnpm"))
+    }
 }

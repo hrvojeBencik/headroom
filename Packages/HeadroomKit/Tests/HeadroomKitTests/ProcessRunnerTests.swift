@@ -57,4 +57,37 @@ struct ProcessRunnerTests {
         #expect(r.stdout.utf8.count == 2_000_000)
         #expect(r.stderr.utf8.count == 2_000_000)
     }
+
+    @Test func timeoutIsEnforcedWhenDescendantHoldsPipes() async {
+        let runner = makeRunner()
+        let clock = ContinuousClock()
+        let start = clock.now
+        await #expect(throws: ProcessError.timedOut(seconds: 1)) {
+            try await runner.run("/bin/sh", ["-c", "sleep 30 & sleep 30"], timeout: .seconds(1))
+        }
+        #expect(clock.now - start < .seconds(5))
+    }
+
+    @Test func cancellingTheTaskEndsTheCommand() async {
+        let runner = makeRunner()
+        let clock = ContinuousClock()
+        let start = clock.now
+        let task = Task { try await runner.run("/bin/sleep", ["30"], timeout: .seconds(60)) }
+        try? await Task.sleep(for: .milliseconds(300))
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(clock.now - start < .seconds(2))
+    }
+
+    @Test func alreadyCancelledTaskDoesNotRunTheCommand() async {
+        let runner = makeRunner()
+        let marker = FileManager.default.temporaryDirectory.appending(path: "headroom-cancel-\(UUID().uuidString)")
+        let task = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return try await runner.run("/usr/bin/touch", [marker.path], timeout: .seconds(5))
+        }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+    }
 }

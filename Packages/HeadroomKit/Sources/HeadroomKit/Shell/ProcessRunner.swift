@@ -65,7 +65,7 @@ public struct ProcessRunner: ProcessRunning {
                 }
             }
         } onCancel: {
-            job.terminate()
+            job.cancel()
         }
     }
 }
@@ -76,7 +76,13 @@ private final class Job: @unchecked Sendable {
     private let outPipe: Pipe
     private let errPipe: Pipe
     private let lock = NSLock()
+    private var started = false
+    private var cancelled = false
     private var timedOut = false
+
+    /// How long to wait for pipe readers after a timeout or cancellation,
+    /// because a descendant of the child may still hold the pipes open.
+    private static let readerGrace: DispatchTimeInterval = .seconds(2)
 
     init(process: Process, outPipe: Pipe, errPipe: Pipe) {
         self.process = process
@@ -84,29 +90,47 @@ private final class Job: @unchecked Sendable {
         self.errPipe = errPipe
     }
 
-    func terminate() {
+    /// Cancellation entry point; safe to call before, during or after launch.
+    func cancel() {
         lock.lock()
         defer { lock.unlock() }
-        if process.isRunning { process.terminate() }
+        cancelled = true
+        if started { stopLocked() }
     }
 
-    private func markTimedOut() {
-        lock.lock()
-        timedOut = true
-        lock.unlock()
-        terminate()
+    private func stopLocked() {
+        guard process.isRunning else { return }
+        process.terminate()
         // A process that ignores SIGTERM is killed after a short grace period.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [process] in
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [self] in
+            lock.lock()
+            defer { lock.unlock() }
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
     }
 
+    private func timerFired() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard process.isRunning else { return }
+        timedOut = true
+        stopLocked()
+    }
+
     func execute(timeout: Duration, seconds: Int) -> Result<ProcessResult, Error> {
+        lock.lock()
+        if cancelled {
+            lock.unlock()
+            return .failure(CancellationError())
+        }
         do {
             try process.run()
         } catch {
+            lock.unlock()
             return .failure(ProcessError.launchFailed(error.localizedDescription))
         }
+        started = true
+        lock.unlock()
 
         let group = DispatchGroup()
         let box = OutputBox()
@@ -121,17 +145,22 @@ private final class Job: @unchecked Sendable {
 
         let c = timeout.components
         let nanos = Int(c.seconds) * 1_000_000_000 + Int(c.attoseconds / 1_000_000_000)
-        let timer = DispatchWorkItem { [self] in markTimedOut() }
+        let timer = DispatchWorkItem { [self] in timerFired() }
         DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(max(nanos, 0)), execute: timer)
 
         process.waitUntilExit()
         timer.cancel()
-        group.wait()
 
         lock.lock()
         let didTimeOut = timedOut
+        let wasCancelled = cancelled
         lock.unlock()
-        if didTimeOut { return .failure(ProcessError.timedOut(seconds: seconds)) }
+
+        if didTimeOut || wasCancelled {
+            _ = group.wait(timeout: .now() + Self.readerGrace)
+            return .failure(wasCancelled && !didTimeOut ? CancellationError() : ProcessError.timedOut(seconds: seconds))
+        }
+        group.wait()
 
         let (out, err) = box.get()
         return .success(ProcessResult(
