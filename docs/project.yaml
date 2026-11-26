@@ -1,0 +1,28 @@
+slug: headroom
+name: Headroom
+type: tooling # mobile-app | game | website | client-site | tooling
+status: idea # idea | active | paused | done | dropped
+created: 2026-11-26
+docs: on # off disables every project-docs procedure and hook
+notion:
+  project_page_id: 42470f7d-8410-8138-9aa4-f3af2ac86c1c
+  callout_id: 42470f7d-8410-814e-9771-f554c9956f79
+  milestones: {}
+  tasks: {}
+  sessions: {}
+  documents:
+    01-idea.md: 42470f7d-8410-815b-a3ae-d64eed38bab7
+    02-spec.md: 42470f7d-8410-81f5-b6ea-cac2287faf57
+    03-architecture.md: 42470f7d-8410-81c3-9d24-c3407b576f11
+    04-design.md: 42470f7d-8410-81cd-aaa2-ddb5ceae0cd3
+    05-plan.md: 42470f7d-8410-810a-8111-d66f7e8d2281
+    decisions: 42470f7d-8410-81c9-a3ef-e3e7028211de
+  hashes:
+    tasks.yaml: 7a7e599023857a54584fe7df5863fbb046e88870d559040ea3ec477edf0750a7
+    01-idea.md: 3f137178ea1bcedb46a9dfab585915528c42537f76ddb518f78c9cc7ca6040ff
+    02-spec.md: 1c1a5b78e03c88415659b4d78159a4f8f41689fb3edd06692b2b59e6ac712d59
+    03-architecture.md: 19e12cb9d1da5ecc2093ef30bbf2a766ce7f1825041c51b7b21b073da8a858a1
+    04-design.md: 64d97c2fb3a477ad862892699a7c9cda1bc357a61dc22d95b9f270e454c89744
+    05-plan.md: 7ee478fd0227f422b1834b3eb96319e6d8ce39272756e07a038eebee0c7e8b5f
+    decisions: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    _row: d3c084ae32ef7c985262040dd303128d3e4793f783fa27eef4e56c223a14fd67

@@ -1,0 +1,5 @@
+# Source of truth for milestones and tasks. 05-plan.md is generated from this file.
+# milestone: id (M1, M2, ...), title, status (planned | active | done | dropped), target (YYYY-MM-DD, filled by gen-plan when empty), done
+# task: id (T001, T002, ...), milestone, title, status (todo | in_progress | done | dropped), estimate_h, due, done, note
+milestones: []
+tasks: []
