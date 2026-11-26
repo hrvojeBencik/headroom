@@ -56,11 +56,14 @@ public struct PathGuard: Sendable {
             if !Self.same(resolved, lexical) { protected.append(resolved) }
         }
         self.protected = protected
-        // A zone that does not resolve, or that is `/`, the home folder or one of its ancestors, is ignored.
+        // Valid zones are on a drive. A zone that does not resolve, that overlaps home (home, inside it, or one
+        // of its ancestors such as `/`) is ignored.
         self.zones = driveZones.compactMap { zone in
             guard let root = try? Self.resolve(zone.root) else { return nil }
             let components = Self.components(root.path(percentEncoded: false))
-            guard !components.isEmpty, !Self.isInside(home, components, allowEqual: true) else { return nil }
+            if Self.isInside(home, components, allowEqual: true) || Self.isInside(components, home, allowEqual: true) {
+                return nil
+            }
             return Zone(root: components, kind: zone.kind)
         }
     }
@@ -85,22 +88,35 @@ public struct PathGuard: Sendable {
             throw .protectedPath(path)
         }
 
+        // Ruling 7: a given location must be valid, and the path must equal or sit inside it, wherever it is.
+        if let location {
+            let locationComponents = try validLocation(location)
+            guard Self.isInside(components, locationComponents, allowEqual: true) else { throw .outsideLocation(path) }
+        }
+
         if Self.isInside(components, home, allowEqual: true) {
-            // 5. Inside home, operations other than removal are allowed.
-            guard operation == .remove else { return resolved }
-            // 4. Inside home, removal must sit inside the rule location or a relocation destination.
-            guard let location else { throw .outsideLocation(path) }
-            let locationComponents = Self.components(try Self.resolve(location).path(percentEncoded: false))
-            if Self.isInside(components, locationComponents, allowEqual: true) { return resolved }
-            if zones.contains(where: { $0.kind == .relocationDestination && Self.isInside(components, $0.root, allowEqual: true) }) {
-                return resolved
-            }
-            throw .outsideLocation(path)
+            // 4. Inside home, removal needs a location (checked above). 5. Other operations are allowed.
+            guard operation != .remove || location != nil else { throw .outsideLocation(path) }
+            return resolved
         }
 
         // 6. Outside home, the path must sit inside a zone that allows the operation.
         if zones.contains(where: { Self.allows($0, components, operation) }) { return resolved }
         throw .outsideAllowedZone(path)
+    }
+
+    /// A location is strictly inside home, or inside a zone. It is never protected and never contains home.
+    private func validLocation(_ location: URL) throws(GuardRefusal) -> [String] {
+        let resolved = try Self.resolve(location).path(percentEncoded: false)
+        let components = Self.components(resolved)
+        if protected.contains(where: { Self.same($0, components) }) || Self.isInside(home, components, allowEqual: true) {
+            throw .protectedPath(resolved)
+        }
+        if Self.isInside(components, home, allowEqual: false) { return components }
+        guard zones.contains(where: { Self.isInside(components, $0.root, allowEqual: true) }) else {
+            throw .outsideAllowedZone(resolved)
+        }
+        return components
     }
 
     private static func allows(_ zone: Zone, _ components: [String], _ operation: GuardOperation) -> Bool {
@@ -118,7 +134,9 @@ public struct PathGuard: Sendable {
 
     /// Resolves `url` with `realpath(3)`. When the path does not exist, the nearest existing ancestor is resolved
     /// and the remaining components are appended, with `.` dropped and `..` popping a component. A dangling link
-    /// on the way is followed to its target.
+    /// with more components after it is followed to its target. A dangling link that is the final component
+    /// resolves to the link itself (its resolved parent plus its name), so a stale link can be rewritten; with a
+    /// trailing `/` it is followed like any other.
     public static func resolve(_ url: URL) throws(GuardRefusal) -> URL {
         let path = url.path(percentEncoded: false)
         guard url.isFileURL, path.hasPrefix("/"), !path.contains("\0") else { throw .unresolvable(path) }
@@ -141,8 +159,13 @@ public struct PathGuard: Sendable {
             case .failure(let code) where code == ENOENT || code == ENOTDIR:
                 switch linkTarget(prefix) {
                 case .some(.some(let target)):
-                    // A dangling link: continue from its target.
                     let parent = "/" + parts[..<(end - 1)].joined(separator: "/")
+                    if end == parts.count && !given.hasSuffix("/") {
+                        // The final component is a dangling link: the path is the link itself.
+                        guard case .success(let realParent) = realPath(parent) else { throw .unresolvable(given) }
+                        return "/" + (components(realParent) + [parts[end - 1]]).joined(separator: "/")
+                    }
+                    // A dangling link with components after it: continue from its target.
                     let start = target.hasPrefix("/") ? target : parent + "/" + target
                     let next = ([start] + parts[end...]).joined(separator: "/")
                     return try resolvePath(next, hops: hops + 1, given: given)
@@ -208,8 +231,9 @@ public struct PathGuard: Sendable {
         path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
     }
 
+    /// Canonically equivalent (NFC equals NFD) and equal after simple lowercasing; no full case folding, so ß ≠ SS.
     private static func same(_ a: String, _ b: String) -> Bool {
-        a.caseInsensitiveCompare(b) == .orderedSame
+        a.precomposedStringWithCanonicalMapping.lowercased() == b.precomposedStringWithCanonicalMapping.lowercased()
     }
 
     private static func same(_ a: [String], _ b: [String]) -> Bool {

@@ -79,7 +79,7 @@ final class PathGuardTests {
 
     @Test func refusesProtectedPathsForEveryOperation() {
         for operation in allOperations {
-            #expect(refusal { try pathGuard.check(home.root.appending(path: "Documents"), for: operation, within: home.root) } == .protectedPath)
+            #expect(refusal { try pathGuard.check(home.root.appending(path: "Documents"), for: operation, within: nil) } == .protectedPath)
             #expect(refusal { try pathGuard.check(home.root.appending(path: "MUSIC"), for: operation, within: nil) } == .protectedPath)
             #expect(refusal { try pathGuard.check(home.root, for: operation, within: nil) } == .protectedPath)
             #expect(refusal { try pathGuard.check(URL(filePath: "/"), for: operation, within: nil) } == .protectedPath)
@@ -89,7 +89,7 @@ final class PathGuardTests {
     @Test func refusesProtectedPathsThatDoNotExistInAnyCase() {
         let bare = TempHome(); defer { bare.remove() }
         let g = PathGuard(home: bare.root, driveZones: [])
-        #expect(refusal { try g.check(bare.root.appending(path: "documents"), for: .remove, within: bare.root) } == .protectedPath)
+        #expect(refusal { try g.check(bare.root.appending(path: "documents"), for: .remove, within: bare.root.appending(path: "Projects")) } == .protectedPath)
         #expect(refusal { try g.check(bare.root.appending(path: "LIBRARY/"), for: .rename, within: nil) } == .protectedPath)
     }
 
@@ -107,7 +107,7 @@ final class PathGuardTests {
         #expect(refusal { try pathGuard.check(git, for: .remove, within: home.root.appending(path: "Projects")) } == .gitFolder)
         #expect(refusal { try pathGuard.check(git.appending(path: "objects"), for: .remove, within: git) } == .gitFolder)
         for operation in allOperations {
-            #expect(refusal { try pathGuard.check(git, for: operation, within: home.root) } == .gitFolder)
+            #expect(refusal { try pathGuard.check(git, for: operation, within: home.root.appending(path: "Projects")) } == .gitFolder)
         }
     }
 
@@ -156,11 +156,35 @@ final class PathGuardTests {
         #expect(refusal { try pathGuard.check(derivedData.appending(path: "evil2"), for: .remove, within: derivedData) } == .outsideLocation)
     }
 
-    @Test func refusesDanglingSymlinkEscape() {
+    @Test func refusesDanglingSymlinkEscape() throws {
         home.link("Library/Developer/Xcode/DerivedData/dangling", to: home.root.appending(path: "Documents/not-yet"))
         let dangling = derivedData.appending(path: "dangling")
-        #expect(refusal { try pathGuard.check(dangling, for: .remove, within: derivedData) } == .outsideLocation)
+        // Components after a dangling link are judged at its target.
         #expect(refusal { try pathGuard.check(dangling.appending(path: "x/y"), for: .remove, within: derivedData) } == .outsideLocation)
+        #expect(refusal { try pathGuard.check(dangling.appending(path: "x"), for: .copy, within: derivedData) } == .outsideLocation)
+        // A trailing slash means the folder it points to.
+        #expect(refusal { try pathGuard.check(URL(filePath: dangling.path + "/"), for: .remove, within: derivedData) } == .outsideLocation)
+        // The dangling link as the final component is the link itself, which lies inside the location.
+        let checked = try pathGuard.check(dangling, for: .remove, within: derivedData)
+        #expect(checked.path == dangling.path)
+    }
+
+    @Test func staleRelocationLinkCanBeRewritten() throws {
+        // The drive is now mounted at another path, so ~/.npm points at a folder that does not exist.
+        let fresh = TempHome(); defer { fresh.remove() }
+        let volumes = TempHome(); defer { volumes.remove() }
+        let link = fresh.link(".npm", to: volumes.root.appending(path: "T7/Headroom/npm"))
+        let g = PathGuard(home: fresh.root, driveZones: [
+            DriveZone(root: volumes.root.appending(path: "T7 1/Headroom"), kind: .headroomFolder),
+        ])
+        for operation in [GuardOperation.link, .rename] {
+            let checked = try g.check(link, for: operation, within: nil)
+            #expect(checked.path == link.path)
+        }
+        try g.check(link, for: .remove, within: link)
+        #expect(refusal { try g.check(link, for: .remove, within: nil) } == .outsideLocation)
+        #expect(refusal { try g.check(link, for: .remove, within: fresh.root) } == .protectedPath)
+        #expect(refusal { try g.check(link.appending(path: "_cacache"), for: .remove, within: link) } == .outsideLocation)
     }
 
     @Test func refusesSymlinkReachedAfterMissingComponentAndDotDot() {
@@ -174,6 +198,31 @@ final class PathGuardTests {
         home.link("Library/Developer/Xcode/DerivedData/escape", to: home.root.appending(path: "Documents"))
         let path = derivedData.appending(path: "escape/../Projects")
         #expect(refusal { try pathGuard.check(path, for: .remove, within: derivedData) } == .outsideLocation)
+    }
+
+    @Test func locationCannotBeLeftThroughLinkOntoDrive() throws {
+        let caches = home.dir("Library/Caches")
+        home.link("Library/Caches/evil", to: projectRoot)
+        home.link("Library/Caches/evil2", to: npmDestination)
+        for rel in ["evil/node_modules", "evil/src", "evil", "evil2/_cacache", "evil2"] {
+            #expect(refusal { try pathGuard.check(caches.appending(path: rel), for: .remove, within: caches) } == .outsideLocation)
+        }
+        #expect(refusal { try pathGuard.check(caches.appending(path: "evil2/_cacache"), for: .copy, within: caches) } == .outsideLocation)
+        // Without a location, the zone rules alone decide.
+        try pathGuard.check(caches.appending(path: "evil/node_modules"), for: .remove, within: nil)
+    }
+
+    @Test func locationMustBeStrictlyInsideHomeOrInsideZone() throws {
+        let target = derivedData.appending(path: "App-abc")
+        for location in [home.root, home.root.appending(path: "Library"), home.root.appending(path: "library"),
+                         home.root.deletingLastPathComponent(), URL(filePath: "/")] {
+            #expect(refusal { try pathGuard.check(target, for: .remove, within: location) } == .protectedPath)
+        }
+        #expect(refusal { try pathGuard.check(drive.root.appending(path: "Other/file"), for: .remove, within: drive.root) } == .outsideAllowedZone)
+        try pathGuard.check(npmDestination.appending(path: "_cacache"), for: .remove, within: npmDestination)
+        try pathGuard.check(headroom.appending(path: "npm"), for: .rename, within: headroom)
+        try pathGuard.check(target, for: .copy, within: derivedData)
+        #expect(refusal { try pathGuard.check(home.root.appending(path: "Projects/x"), for: .copy, within: derivedData) } == .outsideLocation)
     }
 
     @Test func removeInsideHomeRequiresLocation() {
@@ -192,6 +241,15 @@ final class PathGuardTests {
         let bare = TempHome(); defer { bare.remove() }
         let g = PathGuard(home: bare.root, driveZones: [])
         try g.check(bare.root.appending(path: "Cache/Sub/x"), for: .remove, within: bare.root.appending(path: "cache/sub"))
+    }
+
+    @Test func comparisonUsesNoFullCaseFolding() throws {
+        let bare = TempHome(); defer { bare.remove() }
+        let g = PathGuard(home: bare.root, driveZones: [])
+        #expect(refusal { try g.check(bare.root.appending(path: "Straße/x"), for: .remove, within: bare.root.appending(path: "STRASSE")) } == .outsideLocation)
+        #expect(refusal { try g.check(bare.root.appending(path: "Strasse/x"), for: .remove, within: bare.root.appending(path: "straße")) } == .outsideLocation)
+        try g.check(bare.root.appending(path: "Straße/x"), for: .remove, within: bare.root.appending(path: "STRAßE"))
+        try g.check(bare.root.appending(path: "Projekti c\u{030C}/x"), for: .remove, within: bare.root.appending(path: "PROJEKTI Č"))
     }
 
     @Test func locationIsComparedByComponentNotPrefix() {
@@ -262,6 +320,18 @@ final class PathGuardTests {
         #expect(refusal { try g.check(volumes.root.appending(path: "T7 1/Headroom"), for: .remove, within: nil) } == .outsideAllowedZone)
     }
 
+    @Test func ignoresZonesInsideHome() throws {
+        let projects = home.root.appending(path: "Projects")
+        let g = PathGuard(home: home.root, driveZones: [
+            DriveZone(root: projects, kind: .relocationDestination),
+            DriveZone(root: home.root.appending(path: ".npm"), kind: .relocationDestination), // resolves onto the drive: kept
+        ])
+        #expect(refusal { try g.check(projects.appending(path: "app"), for: .remove, within: nil) } == .outsideLocation)
+        #expect(refusal { try g.check(projects.appending(path: "app"), for: .remove, within: derivedData) } == .outsideLocation)
+        #expect(refusal { try g.check(projects.appending(path: "app/x"), for: .remove, within: projects.appending(path: "y")) } == .outsideLocation)
+        try g.check(npmDestination.appending(path: "_cacache"), for: .remove, within: nil)
+    }
+
     @Test func ignoresZonesThatContainHome() {
         let g = PathGuard(home: home.root, driveZones: [
             DriveZone(root: URL(filePath: "/"), kind: .headroomFolder),
@@ -322,7 +392,7 @@ final class PathGuardTests {
     @Test func refusesUnresolvablePaths() {
         home.link("loop-a", to: home.root.appending(path: "loop-b"))
         home.link("loop-b", to: home.root.appending(path: "loop-a"))
-        #expect(refusal { try pathGuard.check(home.root.appending(path: "loop-a/x"), for: .copy, within: home.root) } == .unresolvable)
+        #expect(refusal { try pathGuard.check(home.root.appending(path: "loop-a/x"), for: .copy, within: nil) } == .unresolvable)
         #expect(refusal { try pathGuard.check(URL(string: "https://example.com/x")!, for: .copy, within: nil) } == .unresolvable)
         #expect(refusal { try pathGuard.check(URL(filePath: home.root.path + "/a\u{0}/../../.."), for: .copy, within: nil) } == .unresolvable)
     }
