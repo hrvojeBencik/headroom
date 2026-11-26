@@ -130,4 +130,54 @@ private func scanner(_ home: TempHome) -> FileRuleScanner {
         let home = TempHome(); defer { home.remove() }
         #expect(SystemVolumeResolver().volume(for: home.root) == .internalDisk)
     }
+
+    @Test func starEntryThatIsALinkIsDropped() async {
+        let home = TempHome(); defer { home.remove() }
+        home.file("Documents/big.bin", bytes: 3_000_000)
+        home.link("Caches/docs", to: home.root.appending(path: "Documents"))
+        home.file("Caches/real/x.bin", bytes: 2_000_000)
+        let found = await scanner(home).scan(rule("r", locations: ["~/Caches/*"]))
+        #expect(found.map { $0.path!.lastPathComponent } == ["real"])
+        #expect(found[0].location?.path == home.root.appending(path: "Caches").path)
+    }
+
+    @Test func intermediateLinkOutsideHomeIsFollowed() async {
+        let home = TempHome(); defer { home.remove() }
+        let drive = TempHome(); defer { drive.remove() }
+        drive.file("npm/_cacache/x.bin", bytes: 2_000_000)
+        home.link(".npm", to: drive.root.appending(path: "npm"))
+        let found = await scanner(home).scan(rule("r", locations: ["~/.npm/_cacache"]))
+        #expect(found.count == 1)
+        #expect(found[0].path?.path == home.root.appending(path: ".npm/_cacache").path)
+        #expect(found[0].location == found[0].path)
+        #expect(await scanner(home).scan(rule("r", locations: ["~/.npm/*"])).map { $0.path!.lastPathComponent } == ["_cacache"])
+    }
+
+    @Test func intermediateLinkInsideHomeIsNotFollowed() async {
+        let home = TempHome(); defer { home.remove() }
+        home.file("other/_cacache/x.bin", bytes: 2_000_000)
+        home.link(".npm", to: home.root.appending(path: "other"))
+        #expect(await scanner(home).scan(rule("r", locations: ["~/.npm/_cacache"])).isEmpty)
+        #expect(await scanner(home).scan(rule("r", locations: ["~/.npm/*"])).isEmpty)
+    }
+
+    @Test func deniedListingYieldsOneNeedsAccessFinding() async {
+        let home = TempHome()
+        let caches = home.root.appending(path: "Library/Caches")
+        home.file("Library/Caches/a/x.bin", bytes: 2_000_000)
+        chmod(caches.path, 0o000)
+        defer { chmod(caches.path, 0o755); home.remove() }
+        let found = await scanner(home).scan(rule("r", locations: ["~/Library/Caches/*"]))
+        #expect(found.count == 1)
+        #expect(found[0].path == caches)
+        #expect(found[0].status == .needsAccess && found[0].sizeBytes == nil && found[0].isChecked == false)
+    }
+
+    @Test func excludesIgnoreCase() async {
+        let home = TempHome(); defer { home.remove() }
+        home.file("Library/Caches/Yarn/y.bin", bytes: 2_000_000)
+        home.file("Library/Caches/Other/o.bin", bytes: 2_000_000)
+        let r = rule("r", locations: ["~/Library/Caches/*"], excludes: ["~/Library/Caches/yarn"])
+        #expect(await scanner(home).scan(r).map { $0.path!.lastPathComponent } == ["Other"])
+    }
 }
