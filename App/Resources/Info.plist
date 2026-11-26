@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Headroom asks Finder to empty the Trash.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Headroom looks for build artifacts in project folders inside Desktop.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Headroom looks for build artifacts in project folders inside Documents.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Headroom looks for build artifacts in project folders inside Downloads.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Headroom reads external drives to show their format and move folders onto them.</string>
+</dict>
+</plist>
