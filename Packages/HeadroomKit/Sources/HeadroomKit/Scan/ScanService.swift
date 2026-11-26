@@ -30,7 +30,7 @@ public actor ScanService {
         let commandSizer = commandSizer
         let finder = artifactFinderFactory(staleDays)
         return AsyncStream { continuation in
-            let task = Task {
+            let task = Task.detached {
                 let all = await withTaskGroup(of: (RuleGroup, [Finding]).self) { taskGroup in
                     for group in RuleGroup.allCases {
                         taskGroup.addTask {
@@ -67,7 +67,7 @@ public actor ScanService {
         }
     }
 
-    private static func sortedBySize(_ findings: [Finding]) -> [Finding] {
+    static func sortedBySize(_ findings: [Finding]) -> [Finding] {
         findings.enumerated().sorted { a, b in
             switch (a.element.sizeBytes, b.element.sizeBytes) {
             case let (x?, y?): x != y ? x > y : a.offset < b.offset
