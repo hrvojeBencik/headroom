@@ -145,7 +145,8 @@ headroom/
 - `PathGuard` is constructed with the home folder, the rule locations, and the active relocations, so tests inject fakes.
 - Deletion uses `FileManager.removeItem`, which removes links without following them.
 - Trash uses `FileManager.trashItem`.
-- Commands run through `Process` with an argument array. No string goes through a shell, except the single `osascript` erase call.
+- Commands run through `Process` with an argument array.
+- Exactly three fixed strings go through an interpreter: the login `PATH` read, the `osascript` erase call, and the `osascript` call that asks Finder to empty the Trash.
 - The `osascript` erase call quotes the drive name with AppleScript `quoted form of`.
 - Drive names and folder names from the user are validated: 1 to 255 characters, no `/` and no `:`.
 - The rule catalog is part of the signed app bundle. The app loads no rules from disk or network.
