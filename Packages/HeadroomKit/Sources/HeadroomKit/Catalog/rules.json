@@ -1,1 +1,381 @@
-{"rules": []}
+{
+  "rules": [
+    {
+      "id": "xcode.derived-data",
+      "group": "xcode",
+      "name": "Xcode DerivedData",
+      "summary": "Build products and indexes Xcode creates for each project.",
+      "rebuiltBy": "Next Xcode build",
+      "method": "files",
+      "locations": [
+        "~/Library/Developer/Xcode/DerivedData/*"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": true,
+      "quitFirst": [
+        "com.apple.dt.Xcode"
+      ]
+    },
+    {
+      "id": "xcode.device-support",
+      "group": "xcode",
+      "name": "iOS DeviceSupport",
+      "summary": "Debug symbols Xcode copies from each connected device OS version.",
+      "rebuiltBy": "Reconnecting a device on that OS version",
+      "method": "files",
+      "locations": [
+        "~/Library/Developer/Xcode/*DeviceSupport/*"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": true,
+      "quitFirst": [
+        "com.apple.dt.Xcode"
+      ]
+    },
+    {
+      "id": "xcode.previews",
+      "group": "xcode",
+      "name": "SwiftUI previews",
+      "summary": "Cached data for SwiftUI previews in Xcode.",
+      "rebuiltBy": "Next SwiftUI preview",
+      "method": "files",
+      "locations": [
+        "~/Library/Developer/Xcode/UserData/Previews"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": true,
+      "quitFirst": [
+        "com.apple.dt.Xcode"
+      ]
+    },
+    {
+      "id": "xcode.archives",
+      "group": "xcode",
+      "name": "Xcode archives",
+      "summary": "Archived app builds kept for distribution and crash symbolication.",
+      "rebuiltBy": "Not rebuilt; needed to read crash reports",
+      "method": "files",
+      "locations": [
+        "~/Library/Developer/Xcode/Archives/*"
+      ],
+      "defaultAction": "trash",
+      "checkedByDefault": false,
+      "quitFirst": [
+        "com.apple.dt.Xcode"
+      ]
+    },
+    {
+      "id": "simulator.caches",
+      "group": "xcode",
+      "name": "Simulator caches",
+      "summary": "Caches the iOS Simulator keeps for its runtimes and devices.",
+      "rebuiltBy": "Next simulator launch",
+      "method": "files",
+      "locations": [
+        "~/Library/Developer/CoreSimulator/Caches"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": true,
+      "quitFirst": [
+        "com.apple.iphonesimulator"
+      ]
+    },
+    {
+      "id": "simulator.unavailable",
+      "group": "xcode",
+      "name": "Unavailable simulators",
+      "summary": "Simulator devices whose runtimes are no longer installed.",
+      "rebuiltBy": "Not needed; these runtimes are gone",
+      "method": "command",
+      "command": [
+        "xcrun",
+        "simctl",
+        "delete",
+        "unavailable"
+      ],
+      "sizeCommand": [
+        "xcrun",
+        "simctl",
+        "list",
+        "devices",
+        "unavailable",
+        "-j"
+      ],
+      "defaultAction": "run",
+      "checkedByDefault": true,
+      "quitFirst": [
+        "com.apple.iphonesimulator"
+      ]
+    },
+    {
+      "id": "android.gradle-caches",
+      "group": "android",
+      "name": "Gradle caches",
+      "summary": "Downloaded dependencies and build caches used by Gradle.",
+      "rebuiltBy": "Next Gradle build",
+      "method": "files",
+      "locations": [
+        "~/.gradle/caches"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": true,
+      "quitFirst": [
+        "com.google.android.studio"
+      ]
+    },
+    {
+      "id": "android.gradle-wrapper",
+      "group": "android",
+      "name": "Gradle wrapper downloads",
+      "summary": "Gradle distributions the wrapper downloaded for projects.",
+      "rebuiltBy": "Next Gradle build downloads it",
+      "method": "files",
+      "locations": [
+        "~/.gradle/wrapper/dists/*"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": true,
+      "quitFirst": [
+        "com.google.android.studio"
+      ]
+    },
+    {
+      "id": "android.avd",
+      "group": "android",
+      "name": "Android virtual devices",
+      "summary": "Emulator devices with their disk images and saved state.",
+      "rebuiltBy": "Not rebuilt; recreate in Device Manager",
+      "method": "files",
+      "locations": [
+        "~/.android/avd/*.avd"
+      ],
+      "defaultAction": "trash",
+      "checkedByDefault": false,
+      "quitFirst": [
+        "com.google.android.studio"
+      ]
+    },
+    {
+      "id": "android.system-images",
+      "group": "android",
+      "name": "Android system images",
+      "summary": "Emulator system images downloaded through the SDK Manager.",
+      "rebuiltBy": "SDK Manager download",
+      "method": "files",
+      "locations": [
+        "~/Library/Android/sdk/system-images/*"
+      ],
+      "defaultAction": "trash",
+      "checkedByDefault": false,
+      "quitFirst": [
+        "com.google.android.studio"
+      ]
+    },
+    {
+      "id": "packages.npm",
+      "group": "packages",
+      "name": "npm cache",
+      "summary": "Package tarballs npm keeps after installs.",
+      "rebuiltBy": "Next npm install",
+      "method": "files",
+      "locations": [
+        "~/.npm/_cacache"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": true
+    },
+    {
+      "id": "packages.yarn",
+      "group": "packages",
+      "name": "Yarn cache",
+      "summary": "Package tarballs Yarn keeps after installs.",
+      "rebuiltBy": "Next yarn install",
+      "method": "files",
+      "locations": [
+        "~/Library/Caches/Yarn"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": true
+    },
+    {
+      "id": "packages.pnpm",
+      "group": "packages",
+      "name": "pnpm store",
+      "summary": "Unreferenced packages in the pnpm content store.",
+      "rebuiltBy": "Next pnpm install",
+      "method": "command",
+      "command": [
+        "pnpm",
+        "store",
+        "prune"
+      ],
+      "sizeCommand": [
+        "pnpm",
+        "store",
+        "path"
+      ],
+      "defaultAction": "run",
+      "checkedByDefault": true
+    },
+    {
+      "id": "packages.pub",
+      "group": "packages",
+      "name": "Pub cache",
+      "summary": "Dart and Flutter packages downloaded from pub.dev.",
+      "rebuiltBy": "Next flutter pub get",
+      "method": "files",
+      "locations": [
+        "~/.pub-cache/hosted"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": true
+    },
+    {
+      "id": "packages.cocoapods",
+      "group": "packages",
+      "name": "CocoaPods cache",
+      "summary": "Pod sources and specs CocoaPods downloaded.",
+      "rebuiltBy": "Next pod install",
+      "method": "files",
+      "locations": [
+        "~/Library/Caches/CocoaPods"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": true
+    },
+    {
+      "id": "packages.homebrew",
+      "group": "packages",
+      "name": "Homebrew cache",
+      "summary": "Downloaded bottles and old versions Homebrew keeps.",
+      "rebuiltBy": "Next brew install",
+      "method": "command",
+      "command": [
+        "brew",
+        "cleanup",
+        "--prune=all"
+      ],
+      "sizeCommand": [
+        "brew",
+        "--cache"
+      ],
+      "defaultAction": "run",
+      "checkedByDefault": true
+    },
+    {
+      "id": "packages.pip",
+      "group": "packages",
+      "name": "pip cache",
+      "summary": "Wheels and packages pip downloaded.",
+      "rebuiltBy": "Next pip install",
+      "method": "files",
+      "locations": [
+        "~/Library/Caches/pip"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": true
+    },
+    {
+      "id": "packages.cargo",
+      "group": "packages",
+      "name": "Cargo registry",
+      "summary": "Crate archives and unpacked sources Cargo downloaded.",
+      "rebuiltBy": "Next cargo build",
+      "method": "files",
+      "locations": [
+        "~/.cargo/registry/cache",
+        "~/.cargo/registry/src"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": true
+    },
+    {
+      "id": "packages.go",
+      "group": "packages",
+      "name": "Go module cache",
+      "summary": "Modules Go downloaded into its module cache.",
+      "rebuiltBy": "Next go build",
+      "method": "command",
+      "command": [
+        "go",
+        "clean",
+        "-modcache"
+      ],
+      "sizeCommand": [
+        "go",
+        "env",
+        "GOMODCACHE"
+      ],
+      "defaultAction": "run",
+      "checkedByDefault": true
+    },
+    {
+      "id": "docker.prune",
+      "group": "docker",
+      "name": "Docker unused data",
+      "summary": "Stopped containers, dangling images and unused networks.",
+      "rebuiltBy": "Images are pulled again on demand",
+      "method": "command",
+      "command": [
+        "docker",
+        "system",
+        "prune",
+        "-f"
+      ],
+      "sizeCommand": [
+        "docker",
+        "system",
+        "df",
+        "--format",
+        "json"
+      ],
+      "defaultAction": "run",
+      "checkedByDefault": false
+    },
+    {
+      "id": "general.app-caches",
+      "group": "general",
+      "name": "App caches",
+      "summary": "Caches that apps keep in your Library folder.",
+      "rebuiltBy": "The owning app",
+      "method": "files",
+      "locations": [
+        "~/Library/Caches/*"
+      ],
+      "excludes": [
+        "~/Library/Caches/Yarn",
+        "~/Library/Caches/CocoaPods",
+        "~/Library/Caches/pip",
+        "~/Library/Caches/Homebrew"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": false
+    },
+    {
+      "id": "general.logs",
+      "group": "general",
+      "name": "Logs",
+      "summary": "Log files apps write to your Library folder.",
+      "rebuiltBy": "Not needed",
+      "method": "files",
+      "locations": [
+        "~/Library/Logs/*"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": true
+    },
+    {
+      "id": "general.trash",
+      "group": "general",
+      "name": "Trash",
+      "summary": "Items you moved to the Trash.",
+      "rebuiltBy": "Not applicable",
+      "method": "files",
+      "locations": [
+        "~/.Trash/*"
+      ],
+      "defaultAction": "delete",
+      "checkedByDefault": false
+    }
+  ]
+}
