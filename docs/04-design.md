@@ -1,6 +1,6 @@
 # Headroom: Design
 
-Status: draft, 2026-11-26
+Status: approved, 2026-11-26
 
 ## Design system
 Headroom follows the Apple Human Interface Guidelines for macOS and uses native components only.

@@ -1,6 +1,6 @@
 # Headroom: Functional Spec
 
-Status: draft, 2026-11-26
+Status: approved, 2026-11-26
 
 ## Features
 

@@ -1,6 +1,6 @@
 # Headroom: Idea
 
-Status: draft, 2026-11-26
+Status: approved, 2026-11-26
 
 ## Problem
 Developers on MacBooks run out of internal disk space every few weeks.
