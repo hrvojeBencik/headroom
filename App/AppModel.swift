@@ -142,6 +142,27 @@ final class AppModel {
         if case .scanning = scanState { scanState = .idle }
     }
 
+    // MARK: Review
+
+    var catalog: RuleCatalog { services.catalog }
+    var homePath: String { services.home.path }
+
+    /// Checks or unchecks findings. Findings that are not `.ready` stay unchecked.
+    func setChecked(_ ids: Set<Finding.ID>, _ checked: Bool) {
+        for index in findings.indices where ids.contains(findings[index].id) && findings[index].status == .ready {
+            findings[index].isChecked = checked
+        }
+    }
+
+    /// Sets Trash or Delete permanently. Command findings and non-ready findings are left alone.
+    func setAction(_ action: CleanAction, for ids: Set<Finding.ID>) {
+        guard action != .run else { return }
+        for index in findings.indices
+        where ids.contains(findings[index].id) && findings[index].status == .ready && findings[index].action != .run {
+            findings[index].action = action
+        }
+    }
+
     // MARK: Clean
 
     func clean() { startClean(only: nil) }

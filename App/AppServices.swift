@@ -6,6 +6,7 @@ import HeadroomKit
 struct AppServices {
     let home: URL
     let environment: ShellEnvironment
+    let catalog: RuleCatalog
     let settingsStore: SettingsStore
     let historyStore: HistoryStore
     let scanService: ScanService
@@ -43,7 +44,7 @@ struct AppServices {
             catalog: catalog, paths: paths, remover: FileManagerRemover(), runner: runner,
             apps: WorkspaceRunningAppCheck(), space: space)
         return AppServices(
-            home: home, environment: environment,
+            home: home, environment: environment, catalog: catalog,
             settingsStore: SettingsStore(defaults: .standard),
             historyStore: HistoryStore(
                 fileURL: AppDirectories.applicationSupport(home: home).appending(path: "history.jsonl")),
