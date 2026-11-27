@@ -60,6 +60,8 @@ final class AppModel {
     @ObservationIgnored private var heldIDs: [Finding.ID] = []
     @ObservationIgnored private var didBootstrap = false
     @ObservationIgnored private var didStart = false
+    @ObservationIgnored private var bootstrapTask: Task<Void, Never>?
+    @ObservationIgnored private var activeCleaner: Cleaner?
 
     init(services: AppServices) {
         self.services = services
@@ -71,7 +73,7 @@ final class AppModel {
     func start() {
         guard !didStart else { return }
         didStart = true
-        Task { [weak self] in
+        bootstrapTask = Task { [weak self] in
             await self?.bootstrap()
             self?.startTimers()
         }
@@ -89,19 +91,22 @@ final class AppModel {
     // MARK: Scan
 
     func startScan() {
+        if case .running = cleanState { return }
         scanTask?.cancel()
         findings = []
         scanState = .scanning(finishedGroups: [])
-        let roots = settings.projectRoots.map { HomePaths(home: services.home).expand($0) }
-        let staleDays = settings.staleDays
-        let service = services.scanService
         scanTask = Task { [weak self] in
+            await self?.bootstrapTask?.value
+            guard !Task.isCancelled, let self else { return }
+            let roots = self.settings.projectRoots.map { HomePaths(home: self.services.home).expand($0) }
+            let staleDays = self.settings.staleDays
+            let service = self.services.scanService
             let stream = await service.scan(projectRoots: roots, staleDays: staleDays)
             for await event in stream {
                 if Task.isCancelled { return }
-                self?.apply(event)
+                self.apply(event)
             }
-            if !Task.isCancelled { self?.scanStreamEnded() }
+            if !Task.isCancelled { self.scanStreamEnded() }
         }
     }
 
@@ -148,8 +153,12 @@ final class AppModel {
     }
 
     func stopClean() {
-        let cleaner = services.cleaner
-        Task { await cleaner.stop() }
+        if let cleaner = activeCleaner {
+            Task { await cleaner.stop() }
+        } else {
+            // Still waiting for bootstrap: nothing has started, so cancelling the task is enough.
+            cleanTask?.cancel()
+        }
     }
 
     func emptyTrash() async throws {
@@ -167,14 +176,21 @@ final class AppModel {
         heldApps = []
         heldIDs = []
         cleanState = .running(current: nil, done: 0, total: total)
-        let cleaner = services.cleaner
-        let pathGuard = currentGuard()
         cleanTask = Task { [weak self] in
+            await self?.bootstrapTask?.value
+            guard let self else { return }
+            if Task.isCancelled {
+                self.cleanState = .idle
+                return
+            }
+            let cleaner = self.services.cleaner
+            let history = self.services.historyStore
+            let pathGuard = self.currentGuard()
+            self.activeCleaner = cleaner
             let stream = await cleaner.run(selected, guard: pathGuard)
             var removed = Set<Finding.ID>()
             var done = 0
             for await event in stream {
-                guard let self else { return }
                 switch event {
                 case .itemStarted(let id):
                     self.cleanState = .running(current: id, done: done, total: total)
@@ -186,19 +202,25 @@ final class AppModel {
                     self.heldIDs = heldFindingIDs
                     self.heldApps = apps
                 case .finished(let run):
-                    await self.finishClean(run, removed: removed)
+                    self.activeCleaner = nil
+                    await self.finishClean(run, removed: removed, history: history)
                 }
             }
+            self.activeCleaner = nil
         }
     }
 
-    private func finishClean(_ run: CleanRun, removed: Set<Finding.ID>) async {
+    private func finishClean(_ run: CleanRun, removed: Set<Finding.ID>, history: HistoryStore) async {
         cleanState = .finished(run)
         let refused = !run.items.isEmpty
             && run.items.allSatisfy { $0.result == .skipped && $0.error == "Another clean is running" }
         guard !refused else { return }
         findings.removeAll { removed.contains($0.id) }
-        try? await services.historyStore.append(run)
+        do {
+            try await history.append(run)
+        } catch {
+            Log.app.error("History append failed: \(error.localizedDescription, privacy: .public)")
+        }
         refreshDiskStatus()
     }
 

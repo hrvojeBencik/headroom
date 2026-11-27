@@ -1,4 +1,3 @@
-
 ## Task 12: AppModel and main window shell
 
 - [ ] The menu bar icon appears and no Dock icon shows at launch.
