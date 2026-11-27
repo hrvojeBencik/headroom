@@ -48,26 +48,32 @@ private struct FakeApps: RunningAppChecking {
     func running(among bundleIDs: [String]) -> [RunningApp] { runningNow.filter { bundleIDs.contains($0.bundleID) } }
 }
 
-/// Returns `values[n]` on the n-th call to `freeBytes` for a URL (the last value once they run out).
+/// Returns `values[n]` on the n-th `freeSpace` call for a URL (the last value once they run out), read on volume
+/// `volumes[n]` (likewise).
 private final class FakeSpace: VolumeSpaceReading, @unchecked Sendable {
     private let lock = NSLock()
     private let values: [Int64]
+    private let volumes: [String]
     private var counts: [URL: Int] = [:]
     private var log: [URL] = []
 
-    init(_ values: [Int64] = [0]) { self.values = values }
+    init(_ values: [Int64] = [0], volumes: [String] = ["V"]) {
+        self.values = values
+        self.volumes = volumes
+    }
 
     var probes: [URL] { lock.withLock { log } }
 
-    func freeBytes(at url: URL) -> Int64? {
+    func freeSpace(at url: URL) -> FreeSpaceReading? {
         lock.withLock {
             log.append(url)
             let n = counts[url, default: 0]
             counts[url] = n + 1
-            return values[min(n, values.count - 1)]
+            return FreeSpaceReading(bytes: values[min(n, values.count - 1)], volumeID: volumes[min(n, volumes.count - 1)])
         }
     }
 
+    func freeBytes(at url: URL) -> Int64? { nil }
     func totalBytes(at url: URL) -> Int64? { nil }
 }
 
@@ -89,10 +95,12 @@ private final class FakeRunner: ProcessRunning, @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [[String]] = []
     let results: [String: ProcessResult]
+    let errors: [String: ProcessError]
     let gate: Gate?
 
-    init(_ results: [String: ProcessResult] = [:], gate: Gate? = nil) {
+    init(_ results: [String: ProcessResult] = [:], errors: [String: ProcessError] = [:], gate: Gate? = nil) {
         self.results = results
+        self.errors = errors
         self.gate = gate
     }
 
@@ -102,6 +110,7 @@ private final class FakeRunner: ProcessRunning, @unchecked Sendable {
         lock.withLock { recorded.append([executable] + arguments) }
         #expect(timeout == .commandTimeout)
         if executable == "slow", let gate { await gate.wait() }
+        if let error = errors[executable] { throw error }
         guard let r = results[executable] else { throw ProcessError.notFound(executable) }
         return r
     }
@@ -115,7 +124,9 @@ private let catalogJSON = """
  {"id":"general.cache","group":"general","name":"c","summary":"","rebuiltBy":"","method":"files",
   "locations":["~/.cache/*"],"defaultAction":"trash","checkedByDefault":true},
  {"id":"docker.prune","group":"docker","name":"d","summary":"","rebuiltBy":"","method":"command",
-  "command":["docker","system","prune"],"sizeCommand":["docker","system","df"],"defaultAction":"run","checkedByDefault":true}
+  "command":["docker","system","prune"],"sizeCommand":["docker","system","df"],"defaultAction":"run","checkedByDefault":true},
+ {"id":"slow.run","group":"general","name":"s","summary":"","rebuiltBy":"","method":"command",
+  "command":["slow"],"sizeCommand":["slow","size"],"defaultAction":"run","checkedByDefault":true}
 ]}
 """
 
@@ -160,11 +171,15 @@ private struct Fixture {
             action: action, isChecked: true, status: .ready)
     }
 
-    func command(_ line: [String], size: Int64 = 5_000) -> Finding {
+    static let commands = ["docker.prune": ["docker", "system", "prune"], "slow.run": ["slow"]]
+
+    /// A ready, checked command finding; the command line defaults to the catalog's command for the rule.
+    func command(_ ruleId: String = "docker.prune", line: [String]? = nil, size: Int64 = 5_000,
+                 action: CleanAction = .run) -> Finding {
         Finding(
-            ruleId: "docker.prune", group: .docker, path: nil, location: nil, commandLine: line,
+            ruleId: ruleId, group: .docker, path: nil, location: nil, commandLine: line ?? Self.commands[ruleId],
             sizeBytes: size, sizeIsUpperBound: true, lastModified: nil, volume: .internalDisk,
-            action: .run, isChecked: true, status: .ready)
+            action: action, isChecked: true, status: .ready)
     }
 
     func clean(_ findings: [Finding], onEvent: @escaping @Sendable (CleanEvent) async -> Void = { _ in }) async -> [CleanEvent] {
@@ -368,10 +383,10 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
     @Test func commandRunsWithItsArguments() async throws {
         let runner = FakeRunner(["docker": ProcessResult(exitCode: 0, stdout: "ok", stderr: "")])
         let f = Fixture(runner: runner); defer { f.home.remove() }
-        let run = try #require(finishedRun(await f.clean([f.command(["docker", "system", "prune", "-f"], size: 7_000)])))
-        #expect(runner.calls == [["docker", "system", "prune", "-f"]])
+        let run = try #require(finishedRun(await f.clean([f.command(size: 7_000)])))
+        #expect(runner.calls == [["docker", "system", "prune"]])
         #expect(run.items.first?.result == .removed)
-        #expect(run.items.first?.path == "docker system prune -f")
+        #expect(run.items.first?.path == "docker system prune")
         #expect(run.items.first?.action == .run)
         #expect(run.freedBytes == 7_000)
         #expect(f.remover.calls.isEmpty)
@@ -380,7 +395,7 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
     @Test func commandFailureRecordsStderr() async throws {
         let runner = FakeRunner(["docker": ProcessResult(exitCode: 2, stdout: "", stderr: "  boom\n")])
         let f = Fixture(runner: runner); defer { f.home.remove() }
-        let run = try #require(finishedRun(await f.clean([f.command(["docker", "system", "prune"])])))
+        let run = try #require(finishedRun(await f.clean([f.command()])))
         #expect(run.items.first?.result == .failed)
         #expect(run.items.first?.error == "boom")
         #expect(run.freedBytes == 0)
@@ -389,13 +404,13 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
     @Test func commandStderrIsTrimmedTo500Characters() async throws {
         let runner = FakeRunner(["docker": ProcessResult(exitCode: 1, stdout: "", stderr: String(repeating: "é", count: 900))])
         let f = Fixture(runner: runner); defer { f.home.remove() }
-        let run = try #require(finishedRun(await f.clean([f.command(["docker"])])))
+        let run = try #require(finishedRun(await f.clean([f.command()])))
         #expect(run.items.first?.error == String(repeating: "é", count: 500))
     }
 
     @Test func commandThatCannotLaunchFails() async throws {
         let f = Fixture(); defer { f.home.remove() } // FakeRunner with no results throws notFound.
-        let run = try #require(finishedRun(await f.clean([f.command(["docker"])])))
+        let run = try #require(finishedRun(await f.clean([f.command()])))
         #expect(run.items.first?.result == .failed)
         #expect(run.items.first?.error == "docker not found")
     }
@@ -404,7 +419,7 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
         let gate = Gate()
         let runner = FakeRunner(["slow": ProcessResult(exitCode: 0, stdout: "", stderr: "")], gate: gate)
         let f = Fixture(runner: runner); defer { f.home.remove() }
-        let first = f.command(["slow"], size: 100)
+        let first = f.command("slow.run", size: 100)
         let second = f.derived("A"), third = f.cache("B")
         let cleaner = f.cleaner
         let events = await f.clean([first, second, third]) { event in
@@ -443,7 +458,7 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
         let onInternal = f.derived("A")
         let onDrive = f.derived("B", volume: .drive(uuid: "U1"))
         let onDriveToo = f.derived("C", volume: .drive(uuid: "U1"))
-        let run = try #require(finishedRun(await f.clean([onInternal, onDrive, onDriveToo, f.command(["docker"])])))
+        let run = try #require(finishedRun(await f.clean([onInternal, onDrive, onDriveToo, f.command()])))
         #expect(space.probes == [f.home.root, f.derivedData, f.home.root, f.derivedData])
         #expect(run.measuredFreedBytes == -2_000)
     }
@@ -476,8 +491,12 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
         let total = space.totalBytes(at: home.root)
         #expect((free ?? 0) > 0)
         #expect((total ?? 0) >= (free ?? 0))
-        // A path that no longer exists reads the volume of its nearest existing ancestor.
-        #expect(space.freeBytes(at: home.root.appending(path: "gone/deeper")) != nil)
+        // A path that no longer exists reads its nearest existing ancestor and reports the same volume.
+        let here = space.freeSpace(at: home.root)
+        let gone = space.freeSpace(at: home.root.appending(path: "gone/deeper"))
+        #expect(here != nil && gone != nil)
+        #expect(here?.volumeID == gone?.volumeID)
+        #expect(!(here?.volumeID.isEmpty ?? true))
     }
 
     @Test func workspaceCheckIgnoresAppsThatAreNotRunning() {
@@ -499,7 +518,126 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
     }
 
     @Test func trashEmptierThrowsOnFailure() async {
-        let runner = FakeRunner(["/usr/bin/osascript": ProcessResult(exitCode: 1, stdout: "", stderr: "not allowed")])
-        await #expect(throws: (any Error).self) { try await TrashEmptier(runner: runner).emptyTrash() }
+        let runner = FakeRunner(["/usr/bin/osascript": ProcessResult(exitCode: 1, stdout: "", stderr: " not allowed\n")])
+        await #expect(throws: EmptyTrashFailed(message: "not allowed")) { try await TrashEmptier(runner: runner).emptyTrash() }
+        let silent = FakeRunner(["/usr/bin/osascript": ProcessResult(exitCode: 3, stdout: "", stderr: "")])
+        await #expect(throws: EmptyTrashFailed(message: "Exited with code 3")) { try await TrashEmptier(runner: silent).emptyTrash() }
+    }
+
+    @Test func secondRunWhileOneIsActiveRemovesNothing() async throws {
+        let gate = Gate(), started = Gate()
+        let runner = FakeRunner(["slow": ProcessResult(exitCode: 0, stdout: "", stderr: "")], gate: gate)
+        let f = Fixture(runner: runner); defer { f.home.remove() }
+        let first = f.command("slow.run", size: 100)
+        let pending = f.derived("A")
+        let other = f.derived("B"), otherToo = f.cache("C")
+        let cleaner = f.cleaner, pathGuard = f.pathGuard
+        let firstRun = Task {
+            var events: [CleanEvent] = []
+            for await e in await cleaner.run([first, pending], guard: pathGuard) {
+                events.append(e)
+                if case .itemStarted(let id) = e, id == first.id { await started.open() }
+            }
+            return events
+        }
+        await started.wait() // The first run is now blocked inside its command.
+
+        let second = await f.clean([other, otherToo])
+        #expect(second.count == 1)
+        let rejected = try #require(finishedRun(second))
+        #expect(rejected.items.count == 2)
+        #expect(rejected.items.allSatisfy { $0.result == .skipped && $0.error == "Another clean is running" })
+        #expect(rejected.finishedAt != nil && rejected.freedBytes == 0 && rejected.trashedBytes == 0)
+        #expect(f.remover.calls.isEmpty)
+        #expect(exists(other.path!) && exists(otherToo.path!))
+
+        // stop() still reaches the first run.
+        await cleaner.stop()
+        await gate.open()
+        let firstFinished = try #require(finishedRun(await firstRun.value))
+        #expect(firstFinished.items.map(\.result) == [.removed, .skipped])
+        #expect(firstFinished.items.last?.error == "Stopped")
+        #expect(exists(pending.path!))
+
+        // Once the first run has finished, the next run proceeds.
+        let next = try #require(finishedRun(await f.clean([other])))
+        #expect(next.items.first?.result == .removed)
+    }
+
+    @Test func unknownRuleFailsClosed() async throws {
+        let f = Fixture(); defer { f.home.remove() }
+        let base = f.derived("A")
+        let unknown = Finding(
+            ruleId: "made.up", group: .general, path: base.path, location: base.location, commandLine: nil,
+            sizeBytes: 10, sizeIsUpperBound: false, lastModified: nil, volume: .internalDisk, action: .delete,
+            isChecked: true, status: .ready)
+        let unknownCommand = f.command("made.up", line: ["rm", "-rf", "/"])
+        let runner = f.runner
+        let run = try #require(finishedRun(await f.clean([unknown, unknownCommand])))
+        #expect(run.items.map(\.result) == [.failed, .failed])
+        #expect(run.items.allSatisfy { $0.error == "Unknown rule" })
+        #expect(f.remover.calls.isEmpty && runner.calls.isEmpty)
+        #expect(exists(base.path!))
+    }
+
+    @Test func commandMustMatchTheCatalog() async throws {
+        let runner = FakeRunner(["docker": ProcessResult(exitCode: 0, stdout: "", stderr: ""),
+                                 "rm": ProcessResult(exitCode: 0, stdout: "", stderr: "")])
+        let f = Fixture(runner: runner); defer { f.home.remove() }
+        let changed = f.command(line: ["docker", "system", "prune", "-a", "--volumes"])
+        let swapped = f.command(line: ["rm", "-rf", "/tmp/x"])
+        let projectCommand = f.command("projects.node_modules", line: ["docker", "system", "prune"])
+        let run = try #require(finishedRun(await f.clean([changed, swapped, projectCommand])))
+        #expect(run.items.map(\.result) == [.failed, .failed, .failed])
+        #expect(run.items.allSatisfy { $0.error == "Command does not match the catalog" })
+        #expect(runner.calls.isEmpty)
+    }
+
+    @Test func invalidActionFails() async throws {
+        let runner = FakeRunner(["docker": ProcessResult(exitCode: 0, stdout: "", stderr: "")])
+        let f = Fixture(runner: runner); defer { f.home.remove() }
+        let fileAsRun = f.derived("A", action: .run)
+        let commandAsDelete = f.command(action: .delete)
+        let run = try #require(finishedRun(await f.clean([fileAsRun, commandAsDelete])))
+        #expect(run.items.map(\.result) == [.failed, .failed])
+        #expect(run.items.allSatisfy { $0.error == "Invalid action" })
+        #expect(f.remover.calls.isEmpty && runner.calls.isEmpty)
+        #expect(exists(fileAsRun.path!))
+    }
+
+    @Test func commandTimeoutIsReported() async throws {
+        let runner = FakeRunner(errors: ["docker": .timedOut(seconds: 600)])
+        let f = Fixture(runner: runner); defer { f.home.remove() }
+        let run = try #require(finishedRun(await f.clean([f.command()])))
+        #expect(run.items.first?.result == .failed)
+        #expect(run.items.first?.error == "Timed out after 600 seconds")
+    }
+
+    @Test func pathSwappedForLinkOutsideLocationLeavesTargetIntact() async throws {
+        let f = Fixture(); defer { f.home.remove() }
+        let precious = f.home.file("precious/data.txt", bytes: 10)
+        let finding = f.derived("A")
+        // After the scan, the folder is replaced by a link pointing outside the rule location.
+        try FileManager.default.removeItem(at: finding.path!)
+        f.home.link("Library/Developer/Xcode/DerivedData/A", to: precious.deletingLastPathComponent())
+        let run = try #require(finishedRun(await f.clean([finding])))
+        let item = try #require(run.items.first)
+        if item.result == .removed {
+            // Removed as a link only.
+            #expect(f.remover.calls == [.delete(finding.path!)])
+        } else {
+            #expect(item.result == .failed)
+            #expect(f.remover.calls.isEmpty)
+        }
+        #expect(exists(precious))
+    }
+
+    @Test func measuredIgnoresAReadingFromAnotherVolume() async throws {
+        // The drive's probe went away and the after reading came from the startup disk.
+        let space = FakeSpace([1_000, 9_000], volumes: ["DRIVE", "STARTUP"])
+        let f = Fixture(space: space); defer { f.home.remove() }
+        let run = try #require(finishedRun(await f.clean([f.derived("A", volume: .drive(uuid: "U1"))])))
+        #expect(run.items.first?.result == .removed)
+        #expect(run.measuredFreedBytes == 0)
     }
 }

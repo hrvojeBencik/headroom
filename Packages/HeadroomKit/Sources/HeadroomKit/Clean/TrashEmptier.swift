@@ -17,7 +17,8 @@ public struct TrashEmptier: Sendable {
         let result = try await runner.run(
             "/usr/bin/osascript", ["-e", "tell application \"Finder\" to empty the trash"], timeout: .commandTimeout)
         guard result.exitCode == 0 else {
-            throw EmptyTrashFailed(message: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
+            let stderr = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw EmptyTrashFailed(message: stderr.isEmpty ? "Exited with code \(result.exitCode)" : stderr)
         }
     }
 }

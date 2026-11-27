@@ -20,6 +20,7 @@ public actor Cleaner {
     private let runner: any ProcessRunning
     private let apps: any RunningAppChecking
     private let space: any VolumeSpaceReading
+    /// The active run's stop flag; nil when no run is active. Only one run is active at a time.
     private var currentStop: StopFlag?
 
     public init(
@@ -32,20 +33,37 @@ public actor Cleaner {
 
     /// Cleans the findings that are checked and ready, in the given order. The guard is passed per run because its
     /// drive zones change as drives and relocations change.
+    ///
+    /// Only one run is active at a time. While one is active, a new run removes nothing: its stream emits only
+    /// `finished`, with every given finding skipped as "Another clean is running".
     public func run(_ findings: [Finding], guard pathGuard: PathGuard) -> AsyncStream<CleanEvent> {
+        let (stream, continuation) = AsyncStream.makeStream(of: CleanEvent.self)
+        guard currentStop == nil else {
+            let now = Date()
+            let items = findings.map { Work.record($0, .skipped, "Another clean is running") }
+            continuation.yield(.finished(CleanRun(startedAt: now, finishedAt: now, items: items)))
+            continuation.finish()
+            return stream
+        }
         let stop = StopFlag()
         currentStop = stop
         let work = Work(
             catalog: catalog, paths: paths, remover: remover, runner: runner, apps: apps, space: space,
             pathGuard: pathGuard, stop: stop)
-        let (stream, continuation) = AsyncStream.makeStream(of: CleanEvent.self)
         // A consumer that goes away stops the run after the current item, like `stop()`.
         continuation.onTermination = { _ in stop.set() }
-        Task.detached {
-            await work.process(findings) { _ = continuation.yield($0) }
+        Task.detached { [self] in
+            let run = await work.process(findings) { _ = continuation.yield($0) }
+            // Cleared before `finished` is emitted, so a consumer may start the next run as soon as it sees it.
+            await end(stop)
+            continuation.yield(.finished(run))
             continuation.finish()
         }
         return stream
+    }
+
+    private func end(_ stop: StopFlag) {
+        if currentStop === stop { currentStop = nil }
     }
 
     /// Lets the current item finish; every remaining item is recorded as skipped with "Stopped".
@@ -75,7 +93,8 @@ private struct Work: Sendable {
 
     private static let stderrLimit = 500
 
-    func process(_ all: [Finding], emit: (CleanEvent) -> Void) async {
+    /// Processes the run and returns it; the caller emits `finished`.
+    func process(_ all: [Finding], emit: (CleanEvent) -> Void) async -> CleanRun {
         var run = CleanRun(startedAt: Date())
         let findings = all.filter { $0.isChecked && $0.status == .ready }
 
@@ -100,7 +119,7 @@ private struct Work: Sendable {
         for f in findings where heldReasons[f.id] == nil && !probes.contains(where: { $0.0 == f.volume }) {
             probes.append((f.volume, probeURL(for: f)))
         }
-        let before = probes.map { space.freeBytes(at: $0.1) }
+        let before = probes.map { space.freeSpace(at: $0.1) }
 
         for f in findings {
             let item: CleanRunItem
@@ -122,12 +141,15 @@ private struct Work: Sendable {
             emit(.itemFinished(f.id, item))
         }
 
-        // Free space after the last item, from the same probes.
+        // Free space after the last item, from the same probes. A reading from another volume (the probe's own
+        // volume went away) is unavailable, and that volume adds nothing.
         for (index, probe) in probes.enumerated() {
-            if let b = before[index], let a = space.freeBytes(at: probe.1) { run.measuredFreedBytes += a - b }
+            if let b = before[index], let a = space.freeSpace(at: probe.1), a.volumeID == b.volumeID {
+                run.measuredFreedBytes += a.bytes - b.bytes
+            }
         }
         run.finishedAt = Date()
-        emit(.finished(run))
+        return run
     }
 
     /// The finding's location; the home folder for the internal disk and for command findings.
@@ -137,7 +159,16 @@ private struct Work: Sendable {
     }
 
     private func clean(_ finding: Finding) async -> CleanRunItem {
-        if let line = finding.commandLine { return await runCommand(finding, line) }
+        // Fail closed: every finding comes from a catalog rule or from the project artifact finder.
+        let rule = catalog.rule(id: finding.ruleId)
+        guard rule != nil || finding.ruleId.hasPrefix("projects.") else { return record(finding, .failed, "Unknown rule") }
+        if let line = finding.commandLine {
+            // Only the exact command the catalog defines is ever run.
+            guard let command = rule?.command, line == command else {
+                return record(finding, .failed, "Command does not match the catalog")
+            }
+            return await runCommand(finding, line)
+        }
         guard let path = finding.path else { return record(finding, .failed, "No path") }
         guard let location = finding.location else { return record(finding, .failed, "No location") }
         guard finding.action != .run else { return record(finding, .failed, "Invalid action") }
@@ -178,6 +209,10 @@ private struct Work: Sendable {
     }
 
     private func record(_ finding: Finding, _ result: CleanItemResult, _ error: String?) -> CleanRunItem {
+        Self.record(finding, result, error)
+    }
+
+    static func record(_ finding: Finding, _ result: CleanItemResult, _ error: String?) -> CleanRunItem {
         let path = finding.commandLine.map { $0.joined(separator: " ") } ?? finding.path?.path(percentEncoded: false) ?? ""
         return CleanRunItem(
             ruleId: finding.ruleId, path: path, sizeBytes: finding.sizeBytes, action: finding.action,
