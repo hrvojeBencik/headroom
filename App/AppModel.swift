@@ -59,11 +59,22 @@ final class AppModel {
     @ObservationIgnored private var timerTask: Task<Void, Never>?
     @ObservationIgnored private var heldIDs: [Finding.ID] = []
     @ObservationIgnored private var didBootstrap = false
+    @ObservationIgnored private var didStart = false
 
     init(services: AppServices) {
         self.services = services
         self.settings = services.settingsStore.load(home: services.home)
         refreshDiskStatus()
+    }
+
+    /// Runs `bootstrap()` then `startTimers()`, once. Called at launch.
+    func start() {
+        guard !didStart else { return }
+        didStart = true
+        Task { [weak self] in
+            await self?.bootstrap()
+            self?.startTimers()
+        }
     }
 
     /// Loads the login shell's `PATH` once and rebuilds the services that run commands.
@@ -72,6 +83,7 @@ final class AppModel {
         didBootstrap = true
         let environment = await ShellEnvironment.load(home: services.home)
         services = .live(environment: environment, home: services.home)
+        Log.app.info("Headroom bootstrap finished")
     }
 
     // MARK: Scan

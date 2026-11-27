@@ -21,7 +21,13 @@ struct AppServices {
 
     static func live(environment: ShellEnvironment, home: URL = HomePaths.current.home) -> AppServices {
         let paths = HomePaths(home: home)
-        let catalog = (try? RuleCatalog.bundled()) ?? emptyCatalog()
+        let catalog: RuleCatalog
+        do {
+            catalog = try RuleCatalog.bundled()
+        } catch {
+            Log.app.error("Bundled rule catalog failed to load: \(error.localizedDescription, privacy: .public)")
+            catalog = emptyCatalog()
+        }
         let sizes = SizeCalculator()
         let volumes = SystemVolumeResolver()
         let runner = ProcessRunner(environment: environment)

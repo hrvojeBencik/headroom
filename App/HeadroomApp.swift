@@ -1,9 +1,19 @@
 import SwiftUI
 import HeadroomKit
 
+final class AppDelegate: NSObject, NSApplicationDelegate {}
+
 @main
 struct HeadroomApp: App {
-    @State private var model = AppModel(services: .live())
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var model: AppModel
+
+    init() {
+        let model = AppModel(services: .live())
+        _model = State(initialValue: model)
+        model.start()
+    }
+
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
@@ -11,10 +21,6 @@ struct HeadroomApp: App {
             Button("Open Headroom") { openWindow(id: "main") }
             Button("Quit") { NSApplication.shared.terminate(nil) }
                 .keyboardShortcut("q")
-                .task {
-                    await model.bootstrap()
-                    model.startTimers()
-                }
         }
         .menuBarExtraStyle(.window)
 
