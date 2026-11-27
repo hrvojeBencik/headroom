@@ -13,14 +13,35 @@ struct GroupHeader: View {
         checkable.filter(\.isChecked).reduce(0) { $0 + ($1.sizeBytes ?? 0) }
     }
 
-    /// `Toggle(sources:)` sets every binding to the new value. Only the first one writes, and it writes the whole
-    /// group in one batched call; the rest are no-ops. Reads stay per finding, so the mixed state still shows.
-    private var sources: [Binding<Bool>] {
-        let ids = Set(checkable.map(\.id))
-        return checkable.enumerated().map { offset, finding in
-            Binding(
-                get: { finding.isChecked },
-                set: { if offset == 0 { model.setChecked(ids, $0) } })
+    private enum CheckState { case unchecked, mixed, checked }
+
+    private var checkState: CheckState {
+        let checkedCount = checkable.filter(\.isChecked).count
+        if checkedCount == 0 { return .unchecked }
+        return checkedCount == checkable.count ? .checked : .mixed
+    }
+
+    /// Reads the group's ready findings from the model at click time, then writes them in one call.
+    /// A click in the mixed state checks everything.
+    private func toggleGroup() {
+        let ready = model.findings.filter { $0.group == group && $0.status == .ready }
+        let allChecked = !ready.isEmpty && ready.allSatisfy(\.isChecked)
+        model.setChecked(Set(ready.map(\.id)), !allChecked)
+    }
+
+    private var checkboxSymbol: String {
+        switch checkState {
+        case .unchecked: "square"
+        case .mixed: "minus.square.fill"
+        case .checked: "checkmark.square.fill"
+        }
+    }
+
+    private var checkboxValue: LocalizedStringKey {
+        switch checkState {
+        case .unchecked: "unchecked"
+        case .mixed: "mixed"
+        case .checked: "checked"
         }
     }
 
@@ -31,11 +52,16 @@ struct GroupHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Toggle(sources: sources, isOn: \.self) {
-                Text(verbatim: group.displayName).font(.headline)
+            Button(action: toggleGroup) {
+                Image(systemName: checkboxSymbol)
+                    .foregroundStyle(checkState == .unchecked ? Color.secondary : Color.accentColor)
+                    .imageScale(.large)
             }
-            .toggleStyle(.checkbox)
+            .buttonStyle(.plain)
             .disabled(checkable.isEmpty)
+            .accessibilityLabel(Text(verbatim: group.displayName))
+            .accessibilityValue(checkboxValue)
+            Text(verbatim: group.displayName).font(.headline)
             Spacer()
             if !fileFindings.isEmpty {
                 ActionPicker(selection: commonAction) { action in

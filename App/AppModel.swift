@@ -62,7 +62,7 @@ final class AppModel {
     @ObservationIgnored private var didStart = false
     @ObservationIgnored private var bootstrapTask: Task<Void, Never>?
     @ObservationIgnored private var activeCleaner: Cleaner?
-    @ObservationIgnored private var rebuiltByCache: [String: String]?
+    @ObservationIgnored private var rulesCache: [String: Rule]?
 
     init(services: AppServices) {
         self.services = services
@@ -86,7 +86,7 @@ final class AppModel {
         didBootstrap = true
         let environment = await ShellEnvironment.load(home: services.home)
         services = .live(environment: environment, home: services.home)
-        rebuiltByCache = nil
+        rulesCache = nil
         Log.app.info("Headroom bootstrap finished")
     }
 
@@ -173,11 +173,19 @@ final class AppModel {
     /// The rule's "Rebuilt by" text, looked up in a dictionary built once from the catalog.
     func rebuiltBy(ruleId: String) -> String {
         if ruleId.hasPrefix("projects.") { return String(localized: "Rebuilt by the next install or build") }
-        if rebuiltByCache == nil {
-            rebuiltByCache = Dictionary(
-                services.catalog.rules.map { ($0.id, $0.rebuiltBy) }, uniquingKeysWith: { first, _ in first })
-        }
-        return rebuiltByCache?[ruleId] ?? ""
+        return rulesByID()[ruleId]?.rebuiltBy ?? ""
+    }
+
+    /// The rule's command line, from the same memoised lookup.
+    func ruleCommand(ruleId: String) -> [String] {
+        rulesByID()[ruleId]?.command ?? []
+    }
+
+    private func rulesByID() -> [String: Rule] {
+        if let rulesCache { return rulesCache }
+        let built = Dictionary(services.catalog.rules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        rulesCache = built
+        return built
     }
 
     // MARK: Clean

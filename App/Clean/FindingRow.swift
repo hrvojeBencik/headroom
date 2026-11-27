@@ -69,7 +69,7 @@ struct FindingRow: View {
     private var rebuiltBy: String { model.rebuiltBy(ruleId: finding.ruleId) }
 
     private var toolName: String {
-        let command = finding.commandLine ?? model.catalog.rule(id: finding.ruleId)?.command ?? []
+        let command = finding.commandLine ?? model.ruleCommand(ruleId: finding.ruleId)
         let first = (command.first.map { ($0 as NSString).lastPathComponent }) ?? ""
         return first.prefix(1).uppercased() + first.dropFirst()
     }
