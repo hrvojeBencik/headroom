@@ -13,11 +13,11 @@ struct CleanView: View {
         return false
     }
 
-    private var checkedFindings: [Finding] { model.findings.filter { $0.isChecked && $0.status == .ready } }
-    private var checkedBytes: Int64 { checkedFindings.reduce(0) { $0 + ($1.sizeBytes ?? 0) } }
-
     var body: some View {
-        content
+        let checked = model.findings.filter { $0.isChecked && $0.status == .ready }
+        let checkedBytes = checked.reduce(Int64(0)) { $0 + ($1.sizeBytes ?? 0) }
+        let byGroup = Dictionary(grouping: model.findings, by: \.group)
+        return content(byGroup)
             .navigationTitle("Clean")
             .toolbar {
                 ToolbarItemGroup {
@@ -30,12 +30,12 @@ struct CleanView: View {
                         Text("Clean \(checkedBytes.formatted(ByteCountFormatStyle(style: .file)))")
                     }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(checkedFindings.isEmpty || isScanning)
+                    .disabled(checked.isEmpty || isScanning)
                 }
             }
     }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(_ byGroup: [RuleGroup: [Finding]]) -> some View {
         if model.findings.isEmpty && !isScanning {
             if model.scanState == .done {
                 ContentUnavailableView("Nothing to clean", systemImage: "checkmark.circle")
@@ -47,11 +47,11 @@ struct CleanView: View {
                 }
             }
         } else {
-            list
+            list(byGroup)
         }
     }
 
-    private var list: some View {
+    private func list(_ byGroup: [RuleGroup: [Finding]]) -> some View {
         List(selection: $selection) {
             if case .scanning(let finished) = model.scanState {
                 Section {
@@ -64,7 +64,7 @@ struct CleanView: View {
                 }
             }
             ForEach(RuleGroup.allCases, id: \.self) { group in
-                let groupFindings = model.findings.filter { $0.group == group }
+                let groupFindings = byGroup[group] ?? []
                 if !groupFindings.isEmpty {
                     DisclosureGroup(isExpanded: expansion(for: group)) {
                         ForEach(groupFindings) { finding in

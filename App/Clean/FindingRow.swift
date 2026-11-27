@@ -66,12 +66,7 @@ struct FindingRow: View {
         }
     }
 
-    private var rebuiltBy: String {
-        if finding.ruleId.hasPrefix("projects.") {
-            return String(localized: "Rebuilt by the next install or build")
-        }
-        return model.catalog.rule(id: finding.ruleId)?.rebuiltBy ?? ""
-    }
+    private var rebuiltBy: String { model.rebuiltBy(ruleId: finding.ruleId) }
 
     private var toolName: String {
         let command = finding.commandLine ?? model.catalog.rule(id: finding.ruleId)?.command ?? []

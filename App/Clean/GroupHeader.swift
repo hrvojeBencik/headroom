@@ -13,11 +13,14 @@ struct GroupHeader: View {
         checkable.filter(\.isChecked).reduce(0) { $0 + ($1.sizeBytes ?? 0) }
     }
 
+    /// `Toggle(sources:)` sets every binding to the new value. Only the first one writes, and it writes the whole
+    /// group in one batched call; the rest are no-ops. Reads stay per finding, so the mixed state still shows.
     private var sources: [Binding<Bool>] {
-        checkable.map { finding in
+        let ids = Set(checkable.map(\.id))
+        return checkable.enumerated().map { offset, finding in
             Binding(
                 get: { finding.isChecked },
-                set: { model.setChecked([finding.id], $0) })
+                set: { if offset == 0 { model.setChecked(ids, $0) } })
         }
     }
 

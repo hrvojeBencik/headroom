@@ -62,6 +62,7 @@ final class AppModel {
     @ObservationIgnored private var didStart = false
     @ObservationIgnored private var bootstrapTask: Task<Void, Never>?
     @ObservationIgnored private var activeCleaner: Cleaner?
+    @ObservationIgnored private var rebuiltByCache: [String: String]?
 
     init(services: AppServices) {
         self.services = services
@@ -85,6 +86,7 @@ final class AppModel {
         didBootstrap = true
         let environment = await ShellEnvironment.load(home: services.home)
         services = .live(environment: environment, home: services.home)
+        rebuiltByCache = nil
         Log.app.info("Headroom bootstrap finished")
     }
 
@@ -147,20 +149,35 @@ final class AppModel {
     var catalog: RuleCatalog { services.catalog }
     var homePath: String { services.home.path }
 
-    /// Checks or unchecks findings. Findings that are not `.ready` stay unchecked.
+    /// Checks or unchecks findings in one pass. Findings that are not `.ready` stay unchecked.
     func setChecked(_ ids: Set<Finding.ID>, _ checked: Bool) {
-        for index in findings.indices where ids.contains(findings[index].id) && findings[index].status == .ready {
-            findings[index].isChecked = checked
+        guard !ids.isEmpty else { return }
+        var updated = findings
+        for index in updated.indices where ids.contains(updated[index].id) && updated[index].status == .ready {
+            updated[index].isChecked = checked
         }
+        findings = updated
     }
 
-    /// Sets Trash or Delete permanently. Command findings and non-ready findings are left alone.
+    /// Sets Trash or Delete permanently in one pass. Command findings and non-ready findings are left alone.
     func setAction(_ action: CleanAction, for ids: Set<Finding.ID>) {
-        guard action != .run else { return }
-        for index in findings.indices
-        where ids.contains(findings[index].id) && findings[index].status == .ready && findings[index].action != .run {
-            findings[index].action = action
+        guard action != .run, !ids.isEmpty else { return }
+        var updated = findings
+        for index in updated.indices
+        where ids.contains(updated[index].id) && updated[index].status == .ready && updated[index].action != .run {
+            updated[index].action = action
         }
+        findings = updated
+    }
+
+    /// The rule's "Rebuilt by" text, looked up in a dictionary built once from the catalog.
+    func rebuiltBy(ruleId: String) -> String {
+        if ruleId.hasPrefix("projects.") { return String(localized: "Rebuilt by the next install or build") }
+        if rebuiltByCache == nil {
+            rebuiltByCache = Dictionary(
+                services.catalog.rules.map { ($0.id, $0.rebuiltBy) }, uniquingKeysWith: { first, _ in first })
+        }
+        return rebuiltByCache?[ruleId] ?? ""
     }
 
     // MARK: Clean
