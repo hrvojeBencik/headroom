@@ -14,13 +14,9 @@ struct HeadroomApp: App {
         model.start()
     }
 
-    @Environment(\.openWindow) private var openWindow
-
     var body: some Scene {
         MenuBarExtra("Headroom", systemImage: "internaldrive") {
-            Button("Open Headroom") { openWindow(id: "main") }
-            Button("Quit") { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut("q")
+            MenuBarPanel().environment(model)
         }
         .menuBarExtraStyle(.window)
 

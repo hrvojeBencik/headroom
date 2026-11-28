@@ -56,6 +56,8 @@ final class AppModel {
     var selection: SidebarItem = .overview
     var settings: AppSettings
     var internalDisk: DiskStatus?
+    /// The startup volume's name, read once in `bootstrap()`.
+    var internalDiskName = "Macintosh HD"
     var findings: [Finding] = []
     var scanState: ScanState = .idle
     var cleanState: CleanState = .idle
@@ -101,6 +103,9 @@ final class AppModel {
     func bootstrap() async {
         guard !didBootstrap else { return }
         didBootstrap = true
+        if let name = try? URL(filePath: "/").resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName {
+            internalDiskName = name
+        }
         let environment = await ShellEnvironment.load(home: services.home)
         services = .live(environment: environment, home: services.home)
         rulesCache = nil

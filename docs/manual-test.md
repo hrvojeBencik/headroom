@@ -36,3 +36,12 @@
 - [ ] After a clean run, History lists it newest first with Date, Freed on disk, Moved to Trash and Items matching the summary.
 - [ ] "View in History" from the summary opens History with that run selected and its items listed below.
 - [ ] Selecting another run shows its items: path with "~", size, Trash/Delete/Run, Removed/Failed/Skipped; failed rows show the error in grey.
+
+## Task 16
+
+- [ ] The menu bar panel is 320 pt wide and shows the startup volume name, free space and a usage bar; free space matches Finder's Get Info within 1 GB.
+- [ ] With no scan yet the panel says "Not scanned yet"; after a scan it says "Last scan: <size> reclaimable, <relative time>".
+- [ ] Quick Scan in the panel opens the main window on Clean and starts a scan; the panel closes (if it stays open, note it).
+- [ ] Open Headroom opens the main window; Settings… opens Settings; Quit quits the app.
+- [ ] Overview shows the disk box with free of total and the usage bar with an orange reclaimable segment after a scan.
+- [ ] With no scan, Overview shows a Quick Scan button that switches to Clean and scans; after a scan it shows "Last scan" with per-group totals.
