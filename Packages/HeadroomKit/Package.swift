@@ -11,7 +11,7 @@ let package = Package(
             resources: [.copy("Catalog/rules.json")],
             swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
         ),
-        .testTarget(name: "HeadroomKitTests", dependencies: ["HeadroomKit"]),
+        .testTarget(name: "HeadroomKitTests", dependencies: ["HeadroomKit"], resources: [.copy("Fixtures")]),
     ],
     swiftLanguageModes: [.v6]
 )
