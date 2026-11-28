@@ -1,49 +1,49 @@
 # Plan: Headroom
 
-Generated from tasks.yaml on 2026-11-26. Do not edit; edit tasks.yaml.
+Generated from tasks.yaml on 2026-11-28. Do not edit; edit tasks.yaml.
 
-Overall: 0/27 tasks done (0%).
+Overall: 16/27 tasks done (59%).
 
-## M1: Scan developer data in HeadroomKit with tested safety rules (active)
-Progress: 0/9 tasks (0%). Target: 2026-12-04.
-
-| Id | Task | Status | Est. h | Due | Done |
-|---|---|---|---|---|---|
-| T001 | Scaffold the app, the package and the test harness | todo | 2 |  |  |
-| T002 | Add the process runner with login PATH | todo | 2 |  |  |
-| T003 | Build the path guard | todo | 3 |  |  |
-| T004 | Write the rule model and the 23-rule catalog | todo | 3 |  |  |
-| T005 | Build the size calculator | todo | 2 |  |  |
-| T006 | Build the file rule scanner | todo | 3 |  |  |
-| T007 | Build the stale project artifact finder | todo | 3 |  |  |
-| T008 | Build the command rule sizer | todo | 3 |  |  |
-| T009 | Build the scan service | todo | 2 |  |  |
-
-## M2: Clean reviewed findings safely and record history (planned)
-Progress: 0/2 tasks (0%). Target: 2026-12-08.
+## M1: Scan developer data in HeadroomKit with tested safety rules (done)
+Progress: 9/9 tasks (100%). Target: 2026-12-04. Done: 2026-11-28.
 
 | Id | Task | Status | Est. h | Due | Done |
 |---|---|---|---|---|---|
-| T010 | Build the cleaner with running-app checks and measured space | todo | 4 |  |  |
-| T011 | Add the history and settings stores | todo | 2 |  |  |
+| T001 | Scaffold the app, the package and the test harness | done | 2 |  | 2026-11-26 |
+| T002 | Add the process runner with login PATH | done | 2 |  | 2026-11-26 |
+| T003 | Build the path guard | done | 3 |  | 2026-11-26 |
+| T004 | Write the rule model and the 23-rule catalog | done | 3 |  | 2026-11-26 |
+| T005 | Build the size calculator | done | 2 |  | 2026-11-26 |
+| T006 | Build the file rule scanner | done | 3 |  | 2026-11-26 |
+| T007 | Build the stale project artifact finder | done | 3 |  | 2026-11-26 |
+| T008 | Build the command rule sizer | done | 3 |  | 2026-11-26 |
+| T009 | Build the scan service | done | 2 |  | 2026-11-26 |
 
-## M3: Clean this Mac from the app window and the menu bar (planned)
-Progress: 0/5 tasks (0%). Target: 2026-12-14.
+## M2: Clean reviewed findings safely and record history (done)
+Progress: 2/2 tasks (100%). Target: 2026-12-08. Done: 2026-11-28.
 
 | Id | Task | Status | Est. h | Due | Done |
 |---|---|---|---|---|---|
-| T012 | Build the app model and main window shell | todo | 3 |  |  |
-| T013 | Build the clean screen review list | todo | 4 |  |  |
-| T014 | Add the clean run, confirmations and summary | todo | 3 |  |  |
-| T015 | Build the history screen | todo | 1 |  |  |
-| T016 | Build the menu bar panel and overview | todo | 2 |  |  |
+| T010 | Build the cleaner with running-app checks and measured space | done | 4 |  | 2026-11-26 |
+| T011 | Add the history and settings stores | done | 2 |  | 2026-11-26 |
 
-## M4: Show, erase and eject external drives (planned)
+## M3: Clean this Mac from the app window and the menu bar (done)
+Progress: 5/5 tasks (100%). Target: 2026-12-14. Done: 2026-11-28.
+
+| Id | Task | Status | Est. h | Due | Done |
+|---|---|---|---|---|---|
+| T012 | Build the app model and main window shell | done | 3 |  | 2026-11-26 |
+| T013 | Build the clean screen review list | done | 4 |  | 2026-11-26 |
+| T014 | Add the clean run, confirmations and summary | done | 3 |  | 2026-11-26 |
+| T015 | Build the history screen | done | 1 |  | 2026-11-26 |
+| T016 | Build the menu bar panel and overview | done | 2 |  | 2026-11-26 |
+
+## M4: Show, erase and eject external drives (active)
 Progress: 0/3 tasks (0%). Target: 2026-12-16.
 
 | Id | Task | Status | Est. h | Due | Done |
 |---|---|---|---|---|---|
-| T017 | Build the drive model, monitor and diskutil parsing | todo | 3 |  |  |
+| T017 | Build the drive model, monitor and diskutil parsing | in_progress | 3 |  |  |
 | T018 | Build the drive eraser and eject | todo | 2 |  |  |
 | T019 | Build the drives screen, erase sheet and drive cards | todo | 3 |  |  |
 

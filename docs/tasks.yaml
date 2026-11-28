@@ -4,19 +4,22 @@
 milestones:
   - id: M1
     title: Scan developer data in HeadroomKit with tested safety rules
-    status: active
+    status: done
+    done: 2026-11-28
     target: 2026-12-04
   - id: M2
     title: Clean reviewed findings safely and record history
-    status: planned
+    status: done
+    done: 2026-11-28
     target: 2026-12-08
   - id: M3
     title: Clean this Mac from the app window and the menu bar
-    status: planned
+    status: done
+    done: 2026-11-28
     target: 2026-12-14
   - id: M4
     title: Show, erase and eject external drives
-    status: planned
+    status: active
     target: 2026-12-16
   - id: M5
     title: Move projects and tool caches to the SSD and back
@@ -34,87 +37,103 @@ tasks:
   - id: T001
     milestone: M1
     title: Scaffold the app, the package and the test harness
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 2
   - id: T002
     milestone: M1
     title: Add the process runner with login PATH
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 2
   - id: T003
     milestone: M1
     title: Build the path guard
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 3
   - id: T004
     milestone: M1
     title: Write the rule model and the 23-rule catalog
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 3
   - id: T005
     milestone: M1
     title: Build the size calculator
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 2
   - id: T006
     milestone: M1
     title: Build the file rule scanner
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 3
   - id: T007
     milestone: M1
     title: Build the stale project artifact finder
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 3
   - id: T008
     milestone: M1
     title: Build the command rule sizer
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 3
   - id: T009
     milestone: M1
     title: Build the scan service
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 2
   - id: T010
     milestone: M2
     title: Build the cleaner with running-app checks and measured space
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 4
   - id: T011
     milestone: M2
     title: Add the history and settings stores
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 2
   - id: T012
     milestone: M3
     title: Build the app model and main window shell
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 3
   - id: T013
     milestone: M3
     title: Build the clean screen review list
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 4
   - id: T014
     milestone: M3
     title: Add the clean run, confirmations and summary
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 3
   - id: T015
     milestone: M3
     title: Build the history screen
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 1
   - id: T016
     milestone: M3
     title: Build the menu bar panel and overview
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 2
   - id: T017
     milestone: M4
     title: Build the drive model, monitor and diskutil parsing
-    status: todo
+    status: in_progress
     estimate_h: 3
   - id: T018
     milestone: M4
