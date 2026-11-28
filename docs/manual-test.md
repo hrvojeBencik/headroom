@@ -19,7 +19,7 @@
 
 ## Task 14
 
-- [ ] Create `~/Library/Developer/Xcode/DerivedData/HeadroomTest` with a 5 MB file. Scan, keep only it checked, set it to Trash, press Clean: the dialog lists "Move to Trash: 1 items (5 MB)" and Cancel is the default.
+- [ ] Create `~/Library/Developer/Xcode/DerivedData/HeadroomTest` with a 5 MB file. Scan, keep only it checked, set it to Trash, press Clean: the dialog lists "Move to Trash: 1 item (5 MB)" and Cancel is the default.
 - [ ] After confirming, the file is in the Trash; the summary shows "Freed on disk", "Moved to Trash", the Trash line and "Empty Trash…" (confirmation says everything in the Trash is deleted). Do not empty the Trash with other content in it.
 - [ ] Repeat with Delete permanently: the first dialog shows "Continue", then "Delete permanently?" with a destructive button and Cancel as default.
 - [ ] While running, rows show waiting, spinner, checkmark or failure reason; the toolbar shows Stop (Command-.).
@@ -27,3 +27,5 @@
 - [ ] "View in History" opens History with the new run; Done dismisses the summary.
 - [ ] Press Return in each destructive confirmation (first dialog, Delete permanently, Empty Trash); it must cancel. Esc cancels too.
 - [ ] After a run, rows that failed show their reason as a line under the row; held and stopped rows show no state.
+- [ ] Tab to the destructive button in DestructiveConfirmSheet; pressing Return still cancels.
+- [ ] After a held run, switch a held row to Delete permanently and press Retry: it is not deleted and the banner says items set to Delete permanently need confirmation.

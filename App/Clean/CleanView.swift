@@ -105,11 +105,19 @@ struct CleanView: View {
 
     private func heldBanner() -> some View {
         let names = model.heldApps.map(\.name).joined(separator: ", ")
-        return HStack {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text("Quit \(names) to clean ^[\(model.heldCount) item](inflect: true)")
-            Spacer()
-            Button("Retry") { model.retryHeld() }.disabled(isCleaning)
+        return VStack(alignment: .leading, spacing: 4) {
+            if !model.heldApps.isEmpty {
+                HStack {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text("Quit \(names) to clean ^[\(model.heldCount) item](inflect: true)")
+                    Spacer()
+                    Button("Retry") { model.retryHeld() }.disabled(isCleaning)
+                }
+            }
+            if model.deleteNotice || model.heldNeedsConfirmation {
+                Text("Items set to Delete permanently need confirmation — press Clean.")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -131,7 +139,7 @@ struct CleanView: View {
 
     private func list(_ byGroup: [RuleGroup: [Finding]]) -> some View {
         List(selection: $selection) {
-            if !model.heldApps.isEmpty {
+            if !model.heldApps.isEmpty || model.deleteNotice {
                 Section { heldBanner() }
             }
             if case .scanning(let finished) = model.scanState {

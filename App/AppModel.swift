@@ -61,6 +61,9 @@ final class AppModel {
     var cleanState: CleanState = .idle
     var heldApps: [RunningApp] = []
     var heldCount = 0
+    /// Set when a retry skipped findings that were switched to "Delete permanently" after the confirmation.
+    var deleteNotice = false
+    @ObservationIgnored private var lastConfirmedDeletes = Set<Finding.ID>()
     var itemStates: [Finding.ID: CleanItemState] = [:]
 
     @ObservationIgnored private var services: AppServices
@@ -106,6 +109,8 @@ final class AppModel {
         if case .running = cleanState { return }
         scanTask?.cancel()
         itemStates = [:]
+        lastConfirmedDeletes = []
+        deleteNotice = false
         findings = []
         scanState = .scanning(finishedGroups: [])
         scanTask = Task { [weak self] in
@@ -201,18 +206,31 @@ final class AppModel {
 
     // MARK: Clean
 
-    func clean() { startClean(only: nil, confirmedDeletes: nil) }
+    /// Cleans everything checked except findings set to "Delete permanently": those need the confirmation sheet.
+    func clean() { startClean(only: nil, confirmedDeletes: []) }
 
-    /// Cleans only the findings the user confirmed. A finding switched to "Delete permanently" after the
-    /// confirmation (not in `confirmedDeletes`) is left out.
+    /// Cleans only the findings the user confirmed. A finding set to "Delete permanently" runs only if its ID
+    /// is in `confirmedDeletes`, the set that passed the confirmation sheet.
     func clean(only ids: Set<Finding.ID>, confirmedDeletes: Set<Finding.ID>) {
+        lastConfirmedDeletes = confirmedDeletes
         startClean(only: ids, confirmedDeletes: confirmedDeletes)
+    }
+
+    /// Held findings that are set to "Delete permanently" but were not confirmed.
+    var heldNeedsConfirmation: Bool {
+        _ = heldCount
+        return findings.contains { heldIDs.contains($0.id) && $0.action == .delete && !lastConfirmedDeletes.contains($0.id) }
     }
 
     func retryHeld() {
         let ids = Set(heldIDs)
         guard !ids.isEmpty else { return }
-        startClean(only: ids, confirmedDeletes: nil)
+        let confirmed = lastConfirmedDeletes.intersection(ids)
+        let dropsDeletes = heldNeedsConfirmation
+        let runnable = findings.contains { ids.contains($0.id) && $0.isChecked && $0.status == .ready
+            && ($0.action != .delete || confirmed.contains($0.id)) }
+        if runnable { startClean(only: ids, confirmedDeletes: confirmed) }
+        deleteNotice = dropsDeletes
     }
 
     func stopClean() {
@@ -237,12 +255,11 @@ final class AppModel {
         PathGuard(home: services.home, driveZones: [])
     }
 
-    private func startClean(only ids: Set<Finding.ID>?, confirmedDeletes: Set<Finding.ID>?) {
+    private func startClean(only ids: Set<Finding.ID>?, confirmedDeletes: Set<Finding.ID>) {
         if case .running = cleanState { return }
         var selected = ids.map { set in findings.filter { set.contains($0.id) } } ?? findings
-        if let confirmedDeletes {
-            selected.removeAll { $0.action == .delete && !confirmedDeletes.contains($0.id) }
-        }
+        selected.removeAll { $0.action == .delete && !confirmedDeletes.contains($0.id) }
+        deleteNotice = false
         let total = selected.filter { $0.isChecked && $0.status == .ready }.count
         heldApps = []
         heldIDs = []
