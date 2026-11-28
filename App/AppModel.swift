@@ -105,6 +105,7 @@ final class AppModel {
     func startScan() {
         if case .running = cleanState { return }
         scanTask?.cancel()
+        itemStates = [:]
         findings = []
         scanState = .scanning(finishedGroups: [])
         scanTask = Task { [weak self] in
@@ -200,12 +201,18 @@ final class AppModel {
 
     // MARK: Clean
 
-    func clean() { startClean(only: nil) }
+    func clean() { startClean(only: nil, confirmedDeletes: nil) }
+
+    /// Cleans only the findings the user confirmed. A finding switched to "Delete permanently" after the
+    /// confirmation (not in `confirmedDeletes`) is left out.
+    func clean(only ids: Set<Finding.ID>, confirmedDeletes: Set<Finding.ID>) {
+        startClean(only: ids, confirmedDeletes: confirmedDeletes)
+    }
 
     func retryHeld() {
         let ids = Set(heldIDs)
         guard !ids.isEmpty else { return }
-        startClean(only: ids)
+        startClean(only: ids, confirmedDeletes: nil)
     }
 
     func stopClean() {
@@ -230,9 +237,12 @@ final class AppModel {
         PathGuard(home: services.home, driveZones: [])
     }
 
-    private func startClean(only ids: Set<Finding.ID>?) {
+    private func startClean(only ids: Set<Finding.ID>?, confirmedDeletes: Set<Finding.ID>?) {
         if case .running = cleanState { return }
-        let selected = ids.map { set in findings.filter { set.contains($0.id) } } ?? findings
+        var selected = ids.map { set in findings.filter { set.contains($0.id) } } ?? findings
+        if let confirmedDeletes {
+            selected.removeAll { $0.action == .delete && !confirmedDeletes.contains($0.id) }
+        }
         let total = selected.filter { $0.isChecked && $0.status == .ready }.count
         heldApps = []
         heldIDs = []
@@ -283,6 +293,7 @@ final class AppModel {
     }
 
     private func finishClean(_ run: CleanRun, removed: Set<Finding.ID>, history: HistoryStore) async {
+        itemStates = itemStates.filter { if case .failed = $0.value { true } else { false } }
         let refused = !run.items.isEmpty
             && run.items.allSatisfy { $0.result == .skipped && $0.error == "Another clean is running" }
         guard !refused else {

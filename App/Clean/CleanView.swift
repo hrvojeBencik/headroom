@@ -7,6 +7,9 @@ struct CleanView: View {
     @State private var collapsed = Set<RuleGroup>()
     @State private var confirmClean = false
     @State private var confirmPermanent = false
+    /// What the user saw in the first dialog: the checked ready findings, and which of them delete permanently.
+    @State private var snapshotIDs = Set<Finding.ID>()
+    @State private var snapshotDeleteIDs = Set<Finding.ID>()
 
     private var isCleaning: Bool {
         if case .running = model.cleanState { return true }
@@ -19,9 +22,10 @@ struct CleanView: View {
             set: { if !$0 { model.dismissSummary() } })
     }
 
-    private func total(_ items: [Finding]) -> String {
+    private func total(_ items: [Finding]) -> Text {
         let bytes = items.reduce(Int64(0)) { $0 + ($1.sizeBytes ?? 0) }
-        return "\(items.count) items (\(bytes.formatted(ByteCountFormatStyle(style: .file))))"
+        let size = bytes.formatted(ByteCountFormatStyle(style: .file))
+        return Text("^[\(items.count) item](inflect: true) (\(size))")
     }
 
     private var isScanning: Bool {
@@ -36,21 +40,26 @@ struct CleanView: View {
         return content(byGroup)
             .navigationTitle("Clean")
             .confirmationDialog("Clean?", isPresented: $confirmClean, titleVisibility: .visible) {
-                let hasPermanent = checked.contains { $0.action == .delete }
-                Button(hasPermanent ? "Continue" : "Clean") {
-                    if hasPermanent { confirmPermanent = true } else { model.clean() }
+                Button(snapshotDeleteIDs.isEmpty ? "Clean" : "Continue") {
+                    if snapshotDeleteIDs.isEmpty {
+                        model.clean(only: snapshotIDs, confirmedDeletes: snapshotDeleteIDs)
+                    } else {
+                        confirmPermanent = true
+                    }
                 }
                 Button("Cancel", role: .cancel) {}
                     .keyboardShortcut(.defaultAction)
             } message: {
-                Text(confirmationSummary(checked))
+                confirmationSummary(snapshotFindings)
             }
-            .confirmationDialog("Delete permanently?", isPresented: $confirmPermanent, titleVisibility: .visible) {
-                Button("Delete permanently", role: .destructive) { model.clean() }
-                Button("Cancel", role: .cancel) {}
-                    .keyboardShortcut(.defaultAction)
-            } message: {
-                Text("\(total(checked.filter { $0.action == .delete })) will be deleted and cannot be recovered.")
+            .sheet(isPresented: $confirmPermanent) {
+                DestructiveConfirmSheet(
+                    title: "Delete permanently?",
+                    message: Text("\(total(snapshotFindings.filter { snapshotDeleteIDs.contains($0.id) })) will be deleted and cannot be recovered."),
+                    confirmTitle: "Delete permanently"
+                ) {
+                    model.clean(only: snapshotIDs, confirmedDeletes: snapshotDeleteIDs)
+                }
             }
             .sheet(isPresented: summaryShown) {
                 if case .finished(let run) = model.cleanState { CleanSummarySheet(run: run) }
@@ -65,6 +74,8 @@ struct CleanView: View {
                             .keyboardShortcut(".", modifiers: .command)
                     } else {
                         Button {
+                            snapshotIDs = Set(checked.map(\.id))
+                            snapshotDeleteIDs = Set(checked.filter { $0.action == .delete }.map(\.id))
                             confirmClean = true
                         } label: {
                             Text("Clean \(checkedBytes.formatted(ByteCountFormatStyle(style: .file)))")
@@ -76,22 +87,27 @@ struct CleanView: View {
             }
     }
 
-    private func confirmationSummary(_ checked: [Finding]) -> String {
-        var lines: [String] = []
-        let trash = checked.filter { $0.action == .trash }
-        let delete = checked.filter { $0.action == .delete }
-        let run = checked.filter { $0.action == .run }
-        if !trash.isEmpty { lines.append(String(localized: "Move to Trash: \(total(trash))")) }
-        if !delete.isEmpty { lines.append(String(localized: "Delete permanently: \(total(delete))")) }
-        if !run.isEmpty { lines.append(String(localized: "Run commands: \(total(run))")) }
-        return lines.joined(separator: "\n")
+    private var snapshotFindings: [Finding] { model.findings.filter { snapshotIDs.contains($0.id) } }
+
+    private func confirmationSummary(_ items: [Finding]) -> Text {
+        let groups: [(LocalizedStringKey, [Finding])] = [
+            ("Move to Trash", items.filter { $0.action == .trash }),
+            ("Delete permanently", items.filter { $0.action == .delete }),
+            ("Run commands", items.filter { $0.action == .run }),
+        ].filter { !$0.1.isEmpty }
+        var result = Text("")
+        for (index, group) in groups.enumerated() {
+            if index > 0 { result = result + Text("\n") }
+            result = result + Text(group.0) + Text(": ") + total(group.1)
+        }
+        return result
     }
 
     private func heldBanner() -> some View {
         let names = model.heldApps.map(\.name).joined(separator: ", ")
         return HStack {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text("Quit \(names) to clean \(model.heldCount) items")
+            Text("Quit \(names) to clean ^[\(model.heldCount) item](inflect: true)")
             Spacer()
             Button("Retry") { model.retryHeld() }.disabled(isCleaning)
         }
@@ -133,7 +149,7 @@ struct CleanView: View {
                 if !groupFindings.isEmpty {
                     DisclosureGroup(isExpanded: expansion(for: group)) {
                         ForEach(groupFindings) { finding in
-                            FindingRow(finding: finding, runState: model.itemStates[finding.id]).tag(finding.id)
+                            FindingRow(finding: finding).tag(finding.id)
                         }
                     } label: {
                         GroupHeader(group: group, findings: groupFindings)

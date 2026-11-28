@@ -7,9 +7,15 @@ struct CleanSummarySheet: View {
     let run: CleanRun
     @State private var confirmEmpty = false
     @State private var emptyError: String?
+    @State private var trashEmptied = false
 
     private var failures: [(offset: Int, item: CleanRunItem)] {
         Array(run.items.enumerated()).filter { $0.element.result != .removed }.map { (offset: $0.offset, item: $0.element) }
+    }
+
+    private func displayPath(_ path: String) -> String {
+        guard path.hasPrefix("/") else { return path }
+        return FindingRow.displayPath(URL(fileURLWithPath: path), home: model.homePath)
     }
 
     var body: some View {
@@ -31,13 +37,17 @@ struct CleanSummarySheet: View {
             if run.trashedBytes > 0 {
                 VStack(spacing: 8) {
                     Text("Space in the Trash returns after you empty it.").foregroundStyle(.secondary)
-                    Button("Empty Trash…") { confirmEmpty = true }
+                    if trashEmptied {
+                        Text("Trash emptied").foregroundStyle(.secondary)
+                    } else {
+                        Button("Empty Trash…") { confirmEmpty = true }
+                    }
                 }
             }
             if !failures.isEmpty {
                 List(failures, id: \.offset) { entry in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.item.path).lineLimit(1).truncationMode(.middle)
+                        Text(displayPath(entry.item.path)).lineLimit(1).truncationMode(.middle)
                         Text(entry.item.error ?? String(localized: "Failed")).font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -54,15 +64,19 @@ struct CleanSummarySheet: View {
         }
         .padding(24)
         .frame(width: 440)
-        .confirmationDialog("Empty the Trash?", isPresented: $confirmEmpty, titleVisibility: .visible) {
-            Button("Empty Trash", role: .destructive) {
+        .sheet(isPresented: $confirmEmpty) {
+            DestructiveConfirmSheet(
+                title: "Empty the Trash?",
+                message: Text("Everything in the Trash, not only Headroom's items, is permanently deleted."),
+                confirmTitle: "Empty Trash"
+            ) {
                 Task {
-                    do { try await model.emptyTrash() } catch { emptyError = error.localizedDescription }
+                    do {
+                        try await model.emptyTrash()
+                        trashEmptied = true
+                    } catch { emptyError = error.localizedDescription }
                 }
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Everything in the Trash, not only Headroom's items, is permanently deleted.")
         }
         .alert("Could not empty the Trash", isPresented: Binding(
             get: { emptyError != nil }, set: { if !$0 { emptyError = nil } })) {

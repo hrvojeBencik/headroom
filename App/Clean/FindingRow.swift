@@ -6,7 +6,12 @@ import HeadroomKit
 struct FindingRow: View {
     @Environment(AppModel.self) private var model
     let finding: Finding
-    var runState: CleanItemState?
+    private var isCleaning: Bool {
+        if case .running = model.cleanState { return true }
+        return false
+    }
+
+    private var runState: CleanItemState? { model.itemStates[finding.id] }
 
     private static let fullDiskAccessURL = URL(
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
@@ -22,9 +27,12 @@ struct FindingRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 title
                 Text(rebuiltBy).font(.caption).foregroundStyle(.secondary)
+                if !isCleaning, case .failed(let reason) = runState {
+                    Text(reason).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 8)
-            if let runState { runIndicator(runState) } else { trailing }
+            if isCleaning, let runState { runIndicator(runState) } else { trailing }
         }
         .padding(.vertical, 2)
     }
