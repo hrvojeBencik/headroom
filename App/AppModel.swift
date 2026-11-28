@@ -49,6 +49,12 @@ enum CleanItemState: Equatable {
 struct DiskStatus: Equatable {
     var freeBytes: Int64
     var totalBytes: Int64
+
+    /// Used bytes, and the last scan's reclaimable bytes clamped so they never exceed used.
+    func usage(reclaimable: Int64?) -> (used: Int64, reclaimable: Int64) {
+        let used = max(totalBytes - freeBytes, 0)
+        return (used, min(max(reclaimable ?? 0, 0), used))
+    }
 }
 
 @MainActor @Observable
@@ -61,6 +67,7 @@ final class AppModel {
     var findings: [Finding] = []
     var scanState: ScanState = .idle
     var cleanState: CleanState = .idle
+    var isCleaning: Bool { if case .running = cleanState { true } else { false } }
     var heldApps: [RunningApp] = []
     var heldCount = 0
     /// Set when a retry skipped findings that were switched to "Delete permanently" after the confirmation.

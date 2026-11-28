@@ -33,8 +33,7 @@ struct OverviewView: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
                 if let disk = model.internalDisk {
-                    let used = max(disk.totalBytes - disk.freeBytes, 0)
-                    let reclaimable = min(model.settings.lastScanReclaimableBytes ?? 0, used)
+                    let usage = disk.usage(reclaimable: model.settings.lastScanReclaimableBytes)
                     HStack {
                         Text(model.internalDiskName).font(.headline)
                         Spacer()
@@ -45,7 +44,7 @@ struct OverviewView: View {
                         }
                         .foregroundStyle(.secondary)
                     }
-                    UsageBar(used: used, reclaimable: reclaimable, total: disk.totalBytes)
+                    UsageBar(used: usage.used, reclaimable: usage.reclaimable, total: disk.totalBytes)
                 } else {
                     Text(model.internalDiskName).font(.headline)
                 }
@@ -57,6 +56,11 @@ struct OverviewView: View {
     private var lastScanBox: some View {
         GroupBox("Last scan") {
             VStack(alignment: .leading, spacing: 6) {
+                if let date = model.settings.lastScanAt {
+                    let size = (model.settings.lastScanReclaimableBytes ?? 0).formatted(ByteCountFormatStyle(style: .file))
+                    Text("\(size) reclaimable, \(date, format: .relative(presentation: .named))")
+                        .foregroundStyle(.secondary)
+                }
                 ForEach(groupTotals, id: \.group) { entry in
                     HStack {
                         Text(entry.group.displayName)
@@ -87,6 +91,7 @@ struct OverviewView: View {
                     model.startScan()
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(model.isCleaning)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)

@@ -32,6 +32,6 @@ struct HeadroomApp: App {
             }
         }
 
-        Settings { Text("Settings") }
+        Settings { Text("Settings").frame(width: 300, height: 120).tracksWindowPresence() }
     }
 }

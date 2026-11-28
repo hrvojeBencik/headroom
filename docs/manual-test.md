@@ -45,3 +45,7 @@
 - [ ] Open Headroom opens the main window; Settings… opens Settings; Quit quits the app.
 - [ ] Overview shows the disk box with free of total and the usage bar with an orange reclaimable segment after a scan.
 - [ ] With no scan, Overview shows a Quick Scan button that switches to Clean and scans; after a scan it shows "Last scan" with per-group totals.
+- [ ] Main window closed: Settings… in the panel opens Settings in front.
+- [ ] Main window behind other apps: Open Headroom in the panel brings it to the front.
+- [ ] Close Settings and the main window: the Dock icon disappears.
+- [ ] While a clean is running, Quick Scan is disabled in the panel and in Overview.

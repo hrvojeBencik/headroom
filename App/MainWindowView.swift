@@ -21,10 +21,6 @@ struct MainWindowView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 460)
-        .onAppear {
-            NSApp.setActivationPolicy(.regular)
-            NSApp.activate()
-        }
-        .onDisappear { NSApp.setActivationPolicy(.accessory) }
+        .tracksWindowPresence()
     }
 }

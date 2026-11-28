@@ -5,6 +5,7 @@ import HeadroomKit
 struct MenuBarPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -16,13 +17,20 @@ struct MenuBarPanel: View {
             Divider()
             VStack(alignment: .leading, spacing: 4) {
                 Button("Quick Scan", action: quickScan)
-                Button("Open Headroom") { openWindow(id: "main") }
+                    .disabled(model.isCleaning)
+                Button("Open Headroom") {
+                    showApp()
+                    openWindow(id: "main")
+                }
             }
             .buttonStyle(.plain)
             Divider()
             HStack {
-                SettingsLink { Text("Settings…") }
-                    .buttonStyle(.plain)
+                Button("Settings…") {
+                    showApp()
+                    openSettings()
+                }
+                .buttonStyle(.plain)
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
                     .buttonStyle(.plain)
@@ -34,8 +42,7 @@ struct MenuBarPanel: View {
 
     @ViewBuilder private var diskSection: some View {
         if let disk = model.internalDisk {
-            let used = max(disk.totalBytes - disk.freeBytes, 0)
-            let reclaimable = min(model.settings.lastScanReclaimableBytes ?? 0, used)
+            let usage = disk.usage(reclaimable: model.settings.lastScanReclaimableBytes)
             HStack {
                 Text(model.internalDiskName).fontWeight(.medium)
                 Spacer()
@@ -45,7 +52,7 @@ struct MenuBarPanel: View {
                 }
                 .foregroundStyle(.secondary)
             }
-            UsageBar(used: used, reclaimable: reclaimable, total: disk.totalBytes)
+            UsageBar(used: usage.used, reclaimable: usage.reclaimable, total: disk.totalBytes)
         } else {
             Text(model.internalDiskName).fontWeight(.medium)
         }
@@ -53,18 +60,15 @@ struct MenuBarPanel: View {
 
     @ViewBuilder private var lastScanLine: some View {
         if let date = model.settings.lastScanAt {
-            HStack(spacing: 4) {
-                Text("Last scan:")
-                SizeText(model.settings.lastScanReclaimableBytes ?? 0)
-                Text("reclaimable,")
-                Text(date, format: .relative(presentation: .named))
-            }
+            let size = (model.settings.lastScanReclaimableBytes ?? 0).formatted(ByteCountFormatStyle(style: .file))
+            Text("Last scan: \(size) reclaimable, \(date, format: .relative(presentation: .named))")
         } else {
             Text("Not scanned yet")
         }
     }
 
     private func quickScan() {
+        showApp()
         openWindow(id: "main")
         model.selection = .clean
         model.startScan()
