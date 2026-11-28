@@ -65,6 +65,10 @@ final class AppModel {
     var deleteNotice = false
     @ObservationIgnored private var lastConfirmedDeletes = Set<Finding.ID>()
     var itemStates: [Finding.ID: CleanItemState] = [:]
+    /// Past clean runs, newest first.
+    var history: [CleanRun] = []
+    /// The run History should show selected, set by the summary's "View in History".
+    var selectedHistoryRunID: CleanRun.ID?
 
     @ObservationIgnored private var services: AppServices
     @ObservationIgnored private var scanTask: Task<Void, Never>?
@@ -324,7 +328,17 @@ final class AppModel {
         } catch {
             Log.app.error("History append failed: \(error.localizedDescription, privacy: .public)")
         }
+        await reloadHistory()
         refreshDiskStatus()
+    }
+
+    /// Reads the history file. On error it logs and keeps the old list.
+    func reloadHistory() async {
+        do {
+            history = try await services.historyStore.all()
+        } catch {
+            Log.app.error("History load failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     // MARK: Disk status

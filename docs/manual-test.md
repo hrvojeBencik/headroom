@@ -29,3 +29,10 @@
 - [ ] After a run, rows that failed show their reason as a line under the row; held and stopped rows show no state.
 - [ ] Tab to the destructive button in DestructiveConfirmSheet; pressing Return still cancels.
 - [ ] After a held run, switch a held row to Delete permanently and press Retry: it is not deleted and the banner says items set to Delete permanently need confirmation.
+
+## Task 15
+
+- [ ] With no runs (empty history file), History shows "No clean runs yet".
+- [ ] After a clean run, History lists it newest first with Date, Freed on disk, Moved to Trash and Items matching the summary.
+- [ ] "View in History" from the summary opens History with that run selected and its items listed below.
+- [ ] Selecting another run shows its items: path with "~", size, Trash/Delete/Run, Removed/Failed/Skipped; failed rows show the error in grey.

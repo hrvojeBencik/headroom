@@ -55,6 +55,7 @@ struct CleanSummarySheet: View {
             }
             HStack {
                 Button("View in History") {
+                    model.selectedHistoryRunID = run.id
                     model.selection = .history
                     model.dismissSummary()
                 }
