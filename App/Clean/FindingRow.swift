@@ -6,6 +6,7 @@ import HeadroomKit
 struct FindingRow: View {
     @Environment(AppModel.self) private var model
     let finding: Finding
+    var runState: CleanItemState?
 
     private static let fullDiskAccessURL = URL(
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
@@ -23,9 +24,18 @@ struct FindingRow: View {
                 Text(rebuiltBy).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            trailing
+            if let runState { runIndicator(runState) } else { trailing }
         }
         .padding(.vertical, 2)
+    }
+
+    @ViewBuilder private func runIndicator(_ state: CleanItemState) -> some View {
+        switch state {
+        case .waiting: ProgressRow(title: "", state: .waiting).frame(width: 24)
+        case .running: ProgressRow(title: "", state: .running).frame(width: 24)
+        case .done: ProgressRow(title: "", state: .done).frame(width: 24)
+        case .failed(let reason): ProgressRow(title: "", state: .failed(reason))
+        }
     }
 
     @ViewBuilder private var title: some View {

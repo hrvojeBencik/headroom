@@ -5,8 +5,24 @@ struct CleanView: View {
     @Environment(AppModel.self) private var model
     @State private var selection = Set<Finding.ID>()
     @State private var collapsed = Set<RuleGroup>()
-    /// Task 14 turns this into the confirmation sheet and the clean run.
-    @State private var cleanRequested = false
+    @State private var confirmClean = false
+    @State private var confirmPermanent = false
+
+    private var isCleaning: Bool {
+        if case .running = model.cleanState { return true }
+        return false
+    }
+
+    private var summaryShown: Binding<Bool> {
+        Binding(
+            get: { if case .finished = model.cleanState { true } else { false } },
+            set: { if !$0 { model.dismissSummary() } })
+    }
+
+    private func total(_ items: [Finding]) -> String {
+        let bytes = items.reduce(Int64(0)) { $0 + ($1.sizeBytes ?? 0) }
+        return "\(items.count) items (\(bytes.formatted(ByteCountFormatStyle(style: .file))))"
+    }
 
     private var isScanning: Bool {
         if case .scanning = model.scanState { return true }
@@ -19,20 +35,66 @@ struct CleanView: View {
         let byGroup = Dictionary(grouping: model.findings, by: \.group)
         return content(byGroup)
             .navigationTitle("Clean")
+            .confirmationDialog("Clean?", isPresented: $confirmClean, titleVisibility: .visible) {
+                let hasPermanent = checked.contains { $0.action == .delete }
+                Button(hasPermanent ? "Continue" : "Clean") {
+                    if hasPermanent { confirmPermanent = true } else { model.clean() }
+                }
+                Button("Cancel", role: .cancel) {}
+                    .keyboardShortcut(.defaultAction)
+            } message: {
+                Text(confirmationSummary(checked))
+            }
+            .confirmationDialog("Delete permanently?", isPresented: $confirmPermanent, titleVisibility: .visible) {
+                Button("Delete permanently", role: .destructive) { model.clean() }
+                Button("Cancel", role: .cancel) {}
+                    .keyboardShortcut(.defaultAction)
+            } message: {
+                Text("\(total(checked.filter { $0.action == .delete })) will be deleted and cannot be recovered.")
+            }
+            .sheet(isPresented: summaryShown) {
+                if case .finished(let run) = model.cleanState { CleanSummarySheet(run: run) }
+            }
             .toolbar {
                 ToolbarItemGroup {
                     Button("Scan", systemImage: "arrow.clockwise") { model.startScan() }
                         .keyboardShortcut("r")
-                        .disabled(isScanning)
-                    Button {
-                        cleanRequested = true
-                    } label: {
-                        Text("Clean \(checkedBytes.formatted(ByteCountFormatStyle(style: .file)))")
+                        .disabled(isScanning || isCleaning)
+                    if isCleaning {
+                        Button("Stop") { model.stopClean() }
+                            .keyboardShortcut(".", modifiers: .command)
+                    } else {
+                        Button {
+                            confirmClean = true
+                        } label: {
+                            Text("Clean \(checkedBytes.formatted(ByteCountFormatStyle(style: .file)))")
+                        }
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(checked.isEmpty || isScanning)
                     }
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(checked.isEmpty || isScanning)
                 }
             }
+    }
+
+    private func confirmationSummary(_ checked: [Finding]) -> String {
+        var lines: [String] = []
+        let trash = checked.filter { $0.action == .trash }
+        let delete = checked.filter { $0.action == .delete }
+        let run = checked.filter { $0.action == .run }
+        if !trash.isEmpty { lines.append(String(localized: "Move to Trash: \(total(trash))")) }
+        if !delete.isEmpty { lines.append(String(localized: "Delete permanently: \(total(delete))")) }
+        if !run.isEmpty { lines.append(String(localized: "Run commands: \(total(run))")) }
+        return lines.joined(separator: "\n")
+    }
+
+    private func heldBanner() -> some View {
+        let names = model.heldApps.map(\.name).joined(separator: ", ")
+        return HStack {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text("Quit \(names) to clean \(model.heldCount) items")
+            Spacer()
+            Button("Retry") { model.retryHeld() }.disabled(isCleaning)
+        }
     }
 
     @ViewBuilder private func content(_ byGroup: [RuleGroup: [Finding]]) -> some View {
@@ -53,6 +115,9 @@ struct CleanView: View {
 
     private func list(_ byGroup: [RuleGroup: [Finding]]) -> some View {
         List(selection: $selection) {
+            if !model.heldApps.isEmpty {
+                Section { heldBanner() }
+            }
             if case .scanning(let finished) = model.scanState {
                 Section {
                     ForEach(RuleGroup.allCases, id: \.self) { group in
@@ -68,7 +133,7 @@ struct CleanView: View {
                 if !groupFindings.isEmpty {
                     DisclosureGroup(isExpanded: expansion(for: group)) {
                         ForEach(groupFindings) { finding in
-                            FindingRow(finding: finding).tag(finding.id)
+                            FindingRow(finding: finding, runState: model.itemStates[finding.id]).tag(finding.id)
                         }
                     } label: {
                         GroupHeader(group: group, findings: groupFindings)

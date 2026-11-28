@@ -38,6 +38,14 @@ enum CleanState: Equatable {
     case finished(CleanRun)
 }
 
+/// How one finding stands during a clean run.
+enum CleanItemState: Equatable {
+    case waiting
+    case running
+    case done
+    case failed(String)
+}
+
 struct DiskStatus: Equatable {
     var freeBytes: Int64
     var totalBytes: Int64
@@ -52,6 +60,8 @@ final class AppModel {
     var scanState: ScanState = .idle
     var cleanState: CleanState = .idle
     var heldApps: [RunningApp] = []
+    var heldCount = 0
+    var itemStates: [Finding.ID: CleanItemState] = [:]
 
     @ObservationIgnored private var services: AppServices
     @ObservationIgnored private var scanTask: Task<Void, Never>?
@@ -207,6 +217,11 @@ final class AppModel {
         }
     }
 
+    /// Closes the summary sheet.
+    func dismissSummary() {
+        if case .finished = cleanState { cleanState = .idle }
+    }
+
     func emptyTrash() async throws {
         try await services.trashEmptier.emptyTrash()
     }
@@ -221,6 +236,10 @@ final class AppModel {
         let total = selected.filter { $0.isChecked && $0.status == .ready }.count
         heldApps = []
         heldIDs = []
+        heldCount = 0
+        var states: [Finding.ID: CleanItemState] = [:]
+        for finding in selected where finding.isChecked && finding.status == .ready { states[finding.id] = .waiting }
+        itemStates = states
         cleanState = .running(current: nil, done: 0, total: total)
         cleanTask = Task { [weak self] in
             await self?.bootstrapTask?.value
@@ -239,14 +258,21 @@ final class AppModel {
             for await event in stream {
                 switch event {
                 case .itemStarted(let id):
+                    self.itemStates[id] = .running
                     self.cleanState = .running(current: id, done: done, total: total)
                 case .itemFinished(let id, let item):
                     done += 1
                     if item.result == .removed { removed.insert(id) }
+                    switch item.result {
+                    case .removed: self.itemStates[id] = .done
+                    case .failed: self.itemStates[id] = .failed(item.error ?? String(localized: "Failed"))
+                    case .skipped: self.itemStates[id] = .failed(item.error ?? String(localized: "Skipped"))
+                    }
                     self.cleanState = .running(current: nil, done: done, total: total)
                 case .held(let heldFindingIDs, let apps):
                     self.heldIDs = heldFindingIDs
                     self.heldApps = apps
+                    self.heldCount = heldFindingIDs.count
                 case .finished(let run):
                     self.activeCleaner = nil
                     await self.finishClean(run, removed: removed, history: history)
@@ -257,10 +283,13 @@ final class AppModel {
     }
 
     private func finishClean(_ run: CleanRun, removed: Set<Finding.ID>, history: HistoryStore) async {
-        cleanState = .finished(run)
         let refused = !run.items.isEmpty
             && run.items.allSatisfy { $0.result == .skipped && $0.error == "Another clean is running" }
-        guard !refused else { return }
+        guard !refused else {
+            cleanState = .idle
+            return
+        }
+        cleanState = .finished(run)
         findings.removeAll { removed.contains($0.id) }
         do {
             try await history.append(run)

@@ -16,3 +16,12 @@
 - [ ] A "Needs access" row shows "Open Settings…", which opens Full Disk Access; a Docker row without Docker running shows "Start Docker to measure"; both rows have disabled, unchecked boxes.
 - [ ] Paths show "~" for the home folder; command rows show the command in monospaced text and "Run".
 - [ ] A scan with no findings shows "Nothing to clean".
+
+## Task 14
+
+- [ ] Create `~/Library/Developer/Xcode/DerivedData/HeadroomTest` with a 5 MB file. Scan, keep only it checked, set it to Trash, press Clean: the dialog lists "Move to Trash: 1 items (5 MB)" and Cancel is the default.
+- [ ] After confirming, the file is in the Trash; the summary shows "Freed on disk", "Moved to Trash", the Trash line and "Empty Trash…" (confirmation says everything in the Trash is deleted). Do not empty the Trash with other content in it.
+- [ ] Repeat with Delete permanently: the first dialog shows "Continue", then "Delete permanently?" with a destructive button and Cancel as default.
+- [ ] While running, rows show waiting, spinner, checkmark or failure reason; the toolbar shows Stop (Command-.).
+- [ ] With Xcode open, clean an Xcode finding: the banner "Quit Xcode to clean N items" appears, nothing is removed; after quitting Xcode, Retry cleans them.
+- [ ] "View in History" opens History with the new run; Done dismisses the summary.
