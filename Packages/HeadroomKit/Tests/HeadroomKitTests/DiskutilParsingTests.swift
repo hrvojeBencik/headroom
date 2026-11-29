@@ -16,6 +16,29 @@ import Foundation
         #expect(DiskutilParsing.physicalDisk(fromInfoPlist: try fixture("diskutil-info-exfat")) == "disk46")
     }
 
+    private func plist(_ dict: [String: Any]) throws -> Data {
+        try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
+    }
+
+    @Test func apfsStoreSliceIsStripped() throws {
+        let data = try plist(["APFSPhysicalStores": [["APFSPhysicalStore": "disk12s3"]], "ParentWholeDisk": "disk13"])
+        #expect(DiskutilParsing.physicalDisk(fromInfoPlist: data) == "disk12")
+    }
+
+    @Test func apfsStoreWholeDiskIsReturnedAsIs() throws {
+        let data = try plist(["APFSPhysicalStores": [["APFSPhysicalStore": "disk4"]], "ParentWholeDisk": "disk5"])
+        #expect(DiskutilParsing.physicalDisk(fromInfoPlist: data) == "disk4")
+    }
+
+    @Test func malformedAPFSStoreNeverFallsBackToParentWholeDisk() throws {
+        let data = try plist(["APFSPhysicalStores": [["APFSPhysicalStore": "weird"]], "ParentWholeDisk": "disk5"])
+        #expect(DiskutilParsing.physicalDisk(fromInfoPlist: data) == nil)
+    }
+
+    @Test func nonAPFSUsesParentWholeDisk() throws {
+        #expect(DiskutilParsing.physicalDisk(fromInfoPlist: try plist(["ParentWholeDisk": "disk7"])) == "disk7")
+    }
+
     @Test func garbageGivesNil() {
         #expect(DiskutilParsing.physicalDisk(fromInfoPlist: Data("nope".utf8)) == nil)
     }

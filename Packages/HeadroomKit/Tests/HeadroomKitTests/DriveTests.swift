@@ -39,4 +39,29 @@ import DiskArbitration
         #expect(!DriveMonitor.isEligibleExternal(description: description(model: "Disk Image"), mountPath: usb))
         #expect(!DriveMonitor.isEligibleExternal(description: description(), mountPath: URL(filePath: "/")))
     }
+
+    @Test func mountMapMergeKeepsConcurrentMountsAndDropsOnlyVanished() {
+        let snapshot = ["/Volumes/A": "uuid-a", "/Volumes/B": "uuid-b"]
+        // While the enumeration ran, /Volumes/C mounted (added by an event) and A got a new UUID by erase.
+        let current = ["/Volumes/A": "uuid-a", "/Volumes/B": "uuid-b", "/Volumes/C": "uuid-c"]
+        let merged = DriveMonitor.mergedMountMap(
+            current: current, snapshot: snapshot,
+            mountedPaths: ["/Volumes/A"], fresh: ["/Volumes/A": "uuid-a2"])
+        #expect(merged == ["/Volumes/A": "uuid-a2", "/Volumes/C": "uuid-c"])
+    }
+
+    @Test func mountMapMergeKeepsEntryChangedSinceSnapshot() {
+        // B vanished from the enumeration, but an event re-mapped it meanwhile, so it stays.
+        let merged = DriveMonitor.mergedMountMap(
+            current: ["/Volumes/B": "uuid-new"], snapshot: ["/Volumes/B": "uuid-old"],
+            mountedPaths: [], fresh: [:])
+        #expect(merged == ["/Volumes/B": "uuid-new"])
+    }
+
+    @Test func mountMapMergeDropsOldPathOfRenamedVolume() {
+        let merged = DriveMonitor.mergedMountMap(
+            current: ["/Volumes/Old": "uuid-a"], snapshot: ["/Volumes/Old": "uuid-a"],
+            mountedPaths: ["/Volumes/New"], fresh: ["/Volumes/New": "uuid-a"])
+        #expect(merged == ["/Volumes/New": "uuid-a"])
+    }
 }

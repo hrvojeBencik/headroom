@@ -32,15 +32,35 @@ public final class DriveMonitor: DriveMonitoring, @unchecked Sendable {
     }
 
     public func currentDrives() async -> [Drive] {
+        let snapshot = withLock { uuidByMountPath }
         let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: [.skipHiddenVolumes]) ?? []
         var drives: [Drive] = []
         for url in urls {
             if let drive = await buildDrive(at: url) { drives.append(drive) }
         }
-        let map = Dictionary(drives.compactMap { d in d.mountPath.map { (Self.key($0), d.volumeUUID) } },
-                             uniquingKeysWith: { _, last in last })
-        withLock { uuidByMountPath = map }
+        let fresh = Dictionary(drives.compactMap { d in d.mountPath.map { (Self.key($0), d.volumeUUID) } },
+                               uniquingKeysWith: { _, last in last })
+        let mounted = Set(urls.map(Self.key))
+        withLock {
+            uuidByMountPath = Self.mergedMountMap(current: uuidByMountPath, snapshot: snapshot,
+                                                  mountedPaths: mounted, fresh: fresh)
+        }
         return drives
+    }
+
+    /// Merges a fresh enumeration into the mount path → UUID map without dropping entries
+    /// that mount events added while the enumeration ran.
+    /// Removes only entries that were in `snapshot`, are unchanged since, and whose path is no longer mounted.
+    static func mergedMountMap(current: [String: String], snapshot: [String: String],
+                               mountedPaths: Set<String>, fresh: [String: String]) -> [String: String] {
+        var map = current
+        for (path, uuid) in snapshot where !mountedPaths.contains(path) && map[path] == uuid {
+            map.removeValue(forKey: path)
+        }
+        for (path, uuid) in fresh {
+            map[path] = uuid
+        }
+        return map
     }
 
     public func events() -> AsyncStream<DriveEvent> {
