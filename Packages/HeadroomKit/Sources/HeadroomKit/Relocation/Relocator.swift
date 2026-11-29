@@ -1,0 +1,524 @@
+import Darwin
+import Foundation
+
+/// A reason a folder cannot be relocated now, in the order of the spec's precondition list.
+public enum RelocationFailure: Error, Equatable {
+    case sourceNotRealFolder, protectedSource, destinationExists, backupExists, driveNotSuitable
+    case insufficientSpace(needed: Int64, available: Int64), appsRunning([RunningApp]), gradleDaemonsRunning, simulatorsBooted, driveNotConnected
+}
+
+public enum RelocationProgress: Sendable, Equatable { case copying, verifying, linking, finished(Relocation) }
+
+/// Why an operation on an existing relocation was refused.
+public enum RelocatorError: Error, Equatable {
+    case relocationNotFound
+    case wrongState(RelocationState)
+    /// The source is not the link Headroom left there.
+    case sourceNotLink
+    /// The internal backup is gone or is not where the record says.
+    case backupMissing
+    /// The drive copy cannot be reached.
+    case destinationMissing
+    /// The drive copy is still in use by a relocation.
+    case stillRelocated
+    case commandFailed(exitCode: Int32, stderr: String)
+}
+
+/// Moves a folder onto a drive behind a link, and back.
+///
+/// Every copy, rename, link and removal passes a `PathGuard` built for the operation, and acts on the URL it checked.
+/// The source is only read until the copy is verified; every failure before then leaves it as it was.
+public actor Relocator {
+    typealias LinkMaker = @Sendable (_ link: URL, _ target: URL) throws -> Void
+    private typealias Emit = @Sendable (RelocationProgress) -> Void
+
+    private let paths: HomePaths
+    private let store: RelocationStore
+    private let journal: RelocationJournal
+    private let copier: any FolderCopying
+    private let apps: any RunningAppChecking
+    private let runner: any ProcessRunning
+    private let space: any VolumeSpaceReading
+    private let sizes: SizeCalculator
+    private let makeLink: LinkMaker
+
+    public init(paths: HomePaths, store: RelocationStore, journal: RelocationJournal, copier: any FolderCopying,
+                apps: any RunningAppChecking, runner: any ProcessRunning, space: any VolumeSpaceReading, sizes: SizeCalculator) {
+        self.init(paths: paths, store: store, journal: journal, copier: copier, apps: apps, runner: runner, space: space,
+                  sizes: sizes, makeLink: Files.createLink)
+    }
+
+    /// Test hook: `makeLink` replaces link creation.
+    init(paths: HomePaths, store: RelocationStore, journal: RelocationJournal, copier: any FolderCopying,
+         apps: any RunningAppChecking, runner: any ProcessRunning, space: any VolumeSpaceReading, sizes: SizeCalculator,
+         makeLink: @escaping LinkMaker) {
+        self.paths = paths
+        self.store = store
+        self.journal = journal
+        self.copier = copier
+        self.apps = apps
+        self.runner = runner
+        self.space = space
+        self.sizes = sizes
+        self.makeLink = makeLink
+    }
+
+    // MARK: Preconditions
+
+    public func preconditionFailures(target: RelocationTarget, source: URL, drive: Drive) async -> [RelocationFailure] {
+        await evaluate(target: target, source: Files.source(source), drive: drive).failures
+    }
+
+    private struct Evaluation {
+        var failures: [RelocationFailure] = []
+        /// Set when the source is a real, relocatable folder.
+        var measurement: Result<FolderMeasurement, any Error>?
+    }
+
+    private func evaluate(target: RelocationTarget, source: URL, drive: Drive) async -> Evaluation {
+        var e = Evaluation()
+        let realFolder = Files.kind(source) == .directory
+        if !realFolder { e.failures.append(.sourceNotRealFolder) }
+        let relocatable = isRelocatableSource(source)
+        if !relocatable { e.failures.append(.protectedSource) }
+
+        let mount = connectedMount(drive)
+        if let mount {
+            let relative = target.destinationRelativePath(source: source)
+            // `<drive>/Headroom` holds Headroom's own files, so no folder of that name may be relocated onto it.
+            let reserved = relative.precomposedStringWithCanonicalMapping.lowercased() == "headroom"
+            if reserved || Files.kind(Files.destination(mount, relative)) != .missing { e.failures.append(.destinationExists) }
+        }
+        if Files.kind(Files.backupURL(for: source)) != .missing { e.failures.append(.backupExists) }
+
+        if realFolder && relocatable {
+            do {
+                let measured = try await sizes.measure(source)
+                e.measurement = .success(measured)
+                if let mount {
+                    let needed = measured.allocatedBytes + ByteUnits.spaceMargin
+                    let available = space.freeSpace(at: mount)?.bytes ?? 0
+                    if available < needed { e.failures.append(.insufficientSpace(needed: needed, available: available)) }
+                }
+            } catch {
+                e.measurement = .failure(error)
+            }
+        }
+
+        let running = apps.running(among: target.quitFirst)
+        if !running.isEmpty { e.failures.append(.appsRunning(running)) }
+        if target.extraPrecondition == .gradleDaemonsStopped, await gradleDaemonsRunning() { e.failures.append(.gradleDaemonsRunning) }
+        if target.extraPrecondition == .simulatorsShutDown, await simulatorsBooted() { e.failures.append(.simulatorsBooted) }
+        if drive.format.rating == .notSuitable { e.failures.append(.driveNotSuitable) }
+        if mount == nil { e.failures.append(.driveNotConnected) }
+        return e
+    }
+
+    /// A source must sit strictly inside home and must not be home or a protected folder. A guard without drive zones
+    /// refuses everything else, so its rename check answers exactly that.
+    private func isRelocatableSource(_ source: URL) -> Bool {
+        (try? PathGuard(home: paths.home, driveZones: []).check(source, for: .rename, within: nil)) != nil
+    }
+
+    /// The drive's mount path when it is mounted, outside home and not an ancestor of home.
+    private func connectedMount(_ drive: Drive) -> URL? {
+        guard let mount = drive.mountPath.map(Files.plain), Files.kind(mount) == .directory else { return nil }
+        let m = Files.comparable(mount), h = Files.comparable(paths.home)
+        guard !m.isEmpty, !Files.isInside(m, h), !Files.isInside(h, m) else { return nil }
+        return mount
+    }
+
+    private func gradleDaemonsRunning() async -> Bool {
+        let result = try? await runner.run("/usr/bin/pgrep", ["-f", "GradleDaemon"], timeout: .commandTimeout)
+        return result?.exitCode == 0
+    }
+
+    private func simulatorsBooted() async -> Bool {
+        guard let result = try? await runner.run("/usr/bin/xcrun", ["simctl", "list", "devices", "booted", "-j"], timeout: .commandTimeout),
+              result.exitCode == 0 else { return false }
+        // Output simctl printed but that cannot be read counts as booted.
+        guard let json = try? JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any],
+              let devices = json["devices"] as? [String: Any] else { return true }
+        return devices.values.contains { ($0 as? [Any])?.isEmpty == false }
+    }
+
+    // MARK: Relocate
+
+    public func relocate(target: RelocationTarget, source: URL, drive: Drive) -> AsyncThrowingStream<RelocationProgress, Error> {
+        stream { emit in try await self.performRelocate(target: target, source: Files.source(source), drive: drive, emit: emit) }
+    }
+
+    private func performRelocate(target: RelocationTarget, source: URL, drive: Drive, emit: Emit) async throws -> Relocation {
+        let evaluation = await evaluate(target: target, source: source, drive: drive)
+        if let failure = evaluation.failures.first { throw failure }
+        guard let measured = try evaluation.measurement?.get() else { throw RelocationFailure.sourceNotRealFolder }
+        guard let mount = connectedMount(drive) else { throw RelocationFailure.driveNotConnected }
+
+        let relative = target.destinationRelativePath(source: source)
+        let dest = Files.destination(mount, relative)
+        let backup = Files.backupURL(for: source)
+        let record = Relocation(targetId: target.id, sourcePath: source.path(percentEncoded: false), destinationPath: relative,
+                                driveVolumeUUID: drive.volumeUUID, driveName: drive.name, state: .awaitingConfirmation,
+                                sizeBytes: measured.allocatedBytes, backupPath: backup.path(percentEncoded: false), createdAt: Date())
+        let pathGuard = try await makeGuard(drive: drive, adding: record)
+        if relative.hasPrefix("Headroom/") { try Files.createHeadroomFolder(in: mount) }
+
+        // Throws while another operation awaits recovery; nothing has been touched yet.
+        try await journal.begin(JournalEntry(
+            operation: .relocate, relocationId: record.id, phase: .copying, source: source.path(percentEncoded: false),
+            destination: dest.path(percentEncoded: false), driveVolumeUUID: drive.volumeUUID, backup: backup.path(percentEncoded: false)))
+
+        // Until the rename the source is only read: any failure or cancellation discards the copy.
+        do {
+            emit(.copying)
+            try pathGuard.check(source, for: .copy, within: nil)
+            try pathGuard.check(dest, for: .copy, within: nil)
+            try await copier.copy(from: source, to: dest)
+            try Task.checkCancellation()
+            emit(.verifying)
+            try await FolderVerifier.verify(source: source, copy: dest)
+            try await journal.advance(to: .verified)
+            try Task.checkCancellation()
+            emit(.linking)
+            try pathGuard.check(source, for: .rename, within: nil)
+            try pathGuard.check(backup, for: .rename, within: nil)
+            try Files.rename(source, to: backup)
+        } catch {
+            try? Files.removeIfPresent(dest, guard: pathGuard)
+            try? await journal.clear()
+            throw error
+        }
+
+        // The source is now the backup. From here the steps are short and are not cancelled.
+        var saved = false
+        do {
+            try await journal.advance(to: .sourceMoved)
+            try pathGuard.check(source, for: .link, within: nil)
+            try makeLink(source, dest)
+            try await journal.advance(to: .linked)
+            try await store.upsert(record)
+            saved = true
+            try await writeMarker(drive: drive, mount: mount)
+        } catch {
+            await rollBack(source: source, backup: backup, dest: dest, savedID: saved ? record.id : nil,
+                           drive: drive, mount: mount, guard: pathGuard)
+            throw error
+        }
+        try await journal.clear()
+        return record
+    }
+
+    /// Puts the original folder back after the source was renamed, then discards the copy. If the folder cannot be put
+    /// back, the journal entry stays so recovery finds the backup.
+    private func rollBack(source: URL, backup: URL, dest: URL, savedID: UUID?, drive: Drive, mount: URL,
+                          guard pathGuard: PathGuard) async {
+        do {
+            if Files.kind(source) == .link {
+                try pathGuard.check(source, for: .remove, within: source)
+                try Files.removeLink(source)
+            }
+            try pathGuard.check(backup, for: .rename, within: nil)
+            try pathGuard.check(source, for: .rename, within: nil)
+            try Files.rename(backup, to: source)
+        } catch {
+            return
+        }
+        if let savedID {
+            try? await store.remove(id: savedID)
+            try? await writeMarker(drive: drive, mount: mount)
+        }
+        try? Files.removeIfPresent(dest, guard: pathGuard)
+        try? await journal.clear()
+    }
+
+    // MARK: Confirm and undo
+
+    /// Deletes the internal backup permanently and makes the relocation active.
+    public func deleteBackup(_ id: UUID) async throws {
+        var record = try await find(id)
+        guard record.state == .awaitingConfirmation else { throw RelocatorError.wrongState(record.state) }
+        let source = Files.plain(URL(filePath: record.sourcePath))
+        let backup = try backupOf(record, source: source)
+        // The backup is the last internal copy: delete it only while the link leads to the drive copy.
+        guard Files.kind(source) == .link else { throw RelocatorError.sourceNotLink }
+        guard Files.kind(source, followingLinks: true) == .directory else { throw RelocatorError.destinationMissing }
+
+        try Files.removeIfPresent(backup, guard: PathGuard(home: paths.home, driveZones: []))
+        record.backupPath = nil
+        record.state = .active
+        try await store.upsert(record)
+    }
+
+    /// Removes the link, renames the backup back, deletes the drive copy and forgets the relocation.
+    public func undo(_ id: UUID, drive: Drive) async throws {
+        let record = try await find(id)
+        guard record.state == .awaitingConfirmation else { throw RelocatorError.wrongState(record.state) }
+        guard record.driveVolumeUUID == drive.volumeUUID, let mount = connectedMount(drive) else {
+            throw RelocationFailure.driveNotConnected
+        }
+        let source = Files.plain(URL(filePath: record.sourcePath))
+        let backup = try backupOf(record, source: source)
+        let dest = Files.destination(mount, record.destinationPath)
+        guard Files.kind(backup) == .directory else { throw RelocatorError.backupMissing }
+        guard Files.kind(source) == .link else { throw RelocatorError.sourceNotLink }
+        let pathGuard = try await makeGuard(drive: drive, adding: nil)
+
+        try pathGuard.check(source, for: .remove, within: source)
+        try Files.removeLink(source)
+        do {
+            try pathGuard.check(backup, for: .rename, within: nil)
+            try pathGuard.check(source, for: .rename, within: nil)
+            try Files.rename(backup, to: source)
+        } catch {
+            if (try? pathGuard.check(source, for: .link, within: nil)) != nil { try? makeLink(source, dest) }
+            throw error
+        }
+
+        // The original folder is back; the record goes even when the drive copy cannot be deleted.
+        var copyError: (any Error)?
+        do { try Files.removeIfPresent(dest, guard: pathGuard) } catch { copyError = error }
+        try await store.remove(id: id)
+        try await writeMarker(drive: drive, mount: mount)
+        if let copyError { throw copyError }
+    }
+
+    /// The backup path the record holds, which must be the backup name next to the source.
+    private func backupOf(_ record: Relocation, source: URL) throws -> URL {
+        guard let path = record.backupPath else { throw RelocatorError.backupMissing }
+        let backup = Files.plain(URL(filePath: path))
+        guard Files.comparable(backup) == Files.comparable(Files.backupURL(for: source)) else { throw RelocatorError.backupMissing }
+        return backup
+    }
+
+    // MARK: Restore
+
+    /// Copies the drive folder back to the source. The drive copy stays until `deleteDriveCopy`.
+    public func restore(_ id: UUID, drive: Drive) -> AsyncThrowingStream<RelocationProgress, Error> {
+        stream { emit in try await self.performRestore(id: id, drive: drive, emit: emit) }
+    }
+
+    private func performRestore(id: UUID, drive: Drive, emit: Emit) async throws -> Relocation {
+        let record = try await find(id)
+        guard record.state == .active else { throw RelocatorError.wrongState(record.state) }
+        guard record.driveVolumeUUID == drive.volumeUUID, let mount = connectedMount(drive) else {
+            throw RelocationFailure.driveNotConnected
+        }
+        let source = Files.plain(URL(filePath: record.sourcePath))
+        let dest = Files.destination(mount, record.destinationPath)
+        let copy = Files.plain(URL(filePath: source.path(percentEncoded: false) + ".headroom-restore"))
+        guard Files.kind(source) == .link else { throw RelocatorError.sourceNotLink }
+        guard Files.kind(dest) == .directory else { throw RelocatorError.destinationMissing }
+        guard Files.kind(copy) == .missing else { throw RelocationFailure.destinationExists }
+
+        let measured = try await sizes.measure(dest)
+        let needed = measured.allocatedBytes + ByteUnits.spaceMargin
+        let available = space.freeSpace(at: paths.home)?.bytes ?? 0
+        guard available >= needed else { throw RelocationFailure.insufficientSpace(needed: needed, available: available) }
+        let running = apps.running(among: RelocationTarget.all.first { $0.id == record.targetId }?.quitFirst ?? [])
+        guard running.isEmpty else { throw RelocationFailure.appsRunning(running) }
+        let pathGuard = try await makeGuard(drive: drive, adding: nil)
+
+        try await journal.begin(JournalEntry(
+            operation: .restore, relocationId: id, phase: .copying, source: source.path(percentEncoded: false),
+            destination: dest.path(percentEncoded: false), driveVolumeUUID: drive.volumeUUID, backup: copy.path(percentEncoded: false)))
+
+        // Until the link is removed, any failure or cancellation discards the restore copy; the link and drive stay.
+        do {
+            emit(.copying)
+            try pathGuard.check(dest, for: .copy, within: nil)
+            try pathGuard.check(copy, for: .copy, within: nil)
+            try await copier.copy(from: dest, to: copy)
+            try Task.checkCancellation()
+            emit(.verifying)
+            try await FolderVerifier.verify(source: dest, copy: copy)
+            try await journal.advance(to: .verified)
+            try Task.checkCancellation()
+            emit(.linking)
+            try pathGuard.check(source, for: .remove, within: source)
+            try Files.removeLink(source)
+        } catch {
+            try? Files.removeIfPresent(copy, guard: pathGuard)
+            try? await journal.clear()
+            throw error
+        }
+
+        do {
+            try await journal.advance(to: .sourceMoved)
+            try pathGuard.check(copy, for: .rename, within: nil)
+            try pathGuard.check(source, for: .rename, within: nil)
+            try Files.rename(copy, to: source)
+        } catch {
+            // The folder is not in place: put the link back. If that fails, the journal stays for recovery.
+            if Files.kind(source) == .missing, (try? pathGuard.check(source, for: .link, within: nil)) != nil,
+               (try? makeLink(source, dest)) != nil {
+                try? Files.removeIfPresent(copy, guard: pathGuard)
+                try? await journal.clear()
+            }
+            throw error
+        }
+
+        // The folder is back. A failure from here leaves the journal at its phase, for recovery to finish.
+        try await journal.advance(to: .linked)
+        try await store.remove(id: id)
+        try await writeMarker(drive: drive, mount: mount)
+        try await journal.clear()
+        return record
+    }
+
+    /// Deletes a drive copy nothing uses any more: its relocation is gone and the source holds a real folder again.
+    public func deleteDriveCopy(of relocation: Relocation, drive: Drive) async throws {
+        guard relocation.driveVolumeUUID == drive.volumeUUID, let mount = connectedMount(drive) else {
+            throw RelocationFailure.driveNotConnected
+        }
+        let stored = try await store.all()
+        let dest = Files.destination(mount, relocation.destinationPath)
+        let inUse = stored.contains { other in
+            guard other.id != relocation.id else { return true }
+            guard other.driveVolumeUUID == drive.volumeUUID else { return false }
+            let a = Files.comparable(Files.destination(mount, other.destinationPath)), b = Files.comparable(dest)
+            return Files.isInside(a, b) || Files.isInside(b, a)
+        }
+        guard !inUse, Files.kind(Files.plain(URL(filePath: relocation.sourcePath))) == .directory else {
+            throw RelocatorError.stillRelocated
+        }
+        try Files.removeIfPresent(dest, guard: try await makeGuard(drive: drive, adding: relocation))
+    }
+
+    // MARK: Commands
+
+    public func stopGradleDaemons() async throws {
+        let result = try await runner.run("/usr/bin/pkill", ["-f", "GradleDaemon"], timeout: .commandTimeout)
+        // pkill exits 1 when nothing matched.
+        guard result.exitCode == 0 || result.exitCode == 1 else {
+            throw RelocatorError.commandFailed(exitCode: result.exitCode, stderr: result.stderr)
+        }
+    }
+
+    public func shutDownSimulators() async throws {
+        let result = try await runner.run("/usr/bin/xcrun", ["simctl", "shutdown", "all"], timeout: .commandTimeout)
+        guard result.exitCode == 0 else { throw RelocatorError.commandFailed(exitCode: result.exitCode, stderr: result.stderr) }
+    }
+
+    // MARK: Helpers
+
+    private func find(_ id: UUID) async throws -> Relocation {
+        guard let r = try await store.all().first(where: { $0.id == id }) else { throw RelocatorError.relocationNotFound }
+        return r
+    }
+
+    /// A guard whose zones are the drive's Headroom folder and every relocation destination on it, plus `extra`.
+    private func makeGuard(drive: Drive, adding extra: Relocation?) async throws -> PathGuard {
+        let relocations = try await store.all() + (extra.map { [$0] } ?? [])
+        return PathGuard(home: paths.home, driveZones: DriveZone.zones(drives: [drive], relocations: relocations, projectRoots: []))
+    }
+
+    private func writeMarker(drive: Drive, mount: URL) async throws {
+        try RelocationStore.writeMarker(try await store.all(), driveVolumeUUID: drive.volumeUUID, driveMount: mount)
+    }
+
+    /// Runs `body` in a task that the stream's consumer cancels by ending the iteration.
+    private func stream(_ body: @escaping @Sendable (_ emit: @escaping Emit) async throws -> Relocation)
+        -> AsyncThrowingStream<RelocationProgress, Error> {
+        let (stream, continuation) = AsyncThrowingStream<RelocationProgress, Error>.makeStream()
+        let task = Task {
+            do {
+                let record = try await body { continuation.yield($0) }
+                continuation.yield(.finished(record))
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return stream
+    }
+}
+
+/// File-system steps of a relocation. Paths are slash-free so the guard treats a final link as the link itself.
+private enum Files {
+    enum Kind { case missing, directory, link, other }
+
+    /// What is at `url`; with `followingLinks`, what a link leads to. An error other than "not there" counts as present.
+    static func kind(_ url: URL, followingLinks: Bool = false) -> Kind {
+        var info = stat()
+        let path = url.path(percentEncoded: false)
+        guard (followingLinks ? stat(path, &info) : lstat(path, &info)) == 0 else {
+            return errno == ENOENT || errno == ENOTDIR ? .missing : .other
+        }
+        switch info.st_mode & S_IFMT {
+        case S_IFDIR: return .directory
+        case S_IFLNK: return .link
+        default: return .other
+        }
+    }
+
+    /// The path as given, without empty or "." components and without a trailing "/". Never `standardizedFileURL`,
+    /// which rewrites `/private/var` to `/var` and so would act on a different spelling than the one checked.
+    static func plain(_ url: URL) -> URL {
+        let parts = url.path(percentEncoded: false).split(separator: "/", omittingEmptySubsequences: true).filter { $0 != "." }
+        return URL(filePath: "/" + parts.joined(separator: "/"), directoryHint: .notDirectory)
+    }
+
+    /// A source as `plain`, with its last component spelled as on disk, so `~/projects` names the backup, the
+    /// destination and the link `Projects` as Finder shows it.
+    static func source(_ url: URL) -> URL {
+        let given = plain(url)
+        guard kind(given) != .missing, let name = try? given.resourceValues(forKeys: [.nameKey]).name,
+              name.precomposedStringWithCanonicalMapping.lowercased()
+                == given.lastPathComponent.precomposedStringWithCanonicalMapping.lowercased()
+        else { return given }
+        return plain(given.deletingLastPathComponent().appending(path: name, directoryHint: .notDirectory))
+    }
+
+    static func destination(_ mount: URL, _ relative: String) -> URL {
+        plain(mount.appending(path: relative, directoryHint: .notDirectory))
+    }
+
+    /// `<parent>/.<name>.headroom-backup`.
+    static func backupURL(for source: URL) -> URL {
+        plain(source.deletingLastPathComponent().appending(path: "." + source.lastPathComponent + ".headroom-backup",
+                                                           directoryHint: .notDirectory))
+    }
+
+    static func createHeadroomFolder(in mount: URL) throws {
+        let folder = mount.appending(path: "Headroom", directoryHint: .notDirectory)
+        if kind(folder) == .missing { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false) }
+    }
+
+    /// Renames atomically, refusing to replace anything at `to`.
+    static func rename(_ from: URL, to: URL) throws {
+        guard renamex_np(from.path(percentEncoded: false), to.path(percentEncoded: false), UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    static func createLink(_ link: URL, _ target: URL) throws {
+        try FileManager.default.createSymbolicLink(atPath: link.path(percentEncoded: false),
+                                                   withDestinationPath: target.path(percentEncoded: false))
+    }
+
+    /// Removes the link itself, never what it leads to.
+    static func removeLink(_ url: URL) throws {
+        guard kind(url) == .link else { throw RelocatorError.sourceNotLink }
+        guard unlink(url.path(percentEncoded: false)) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    /// Removes `url` through the guard, with the location set to `url` itself. Nothing there is not an error.
+    static func removeIfPresent(_ url: URL, guard pathGuard: PathGuard) throws {
+        guard kind(url) != .missing else { return }
+        try pathGuard.check(url, for: .remove, within: url)
+        try FileManager.default.removeItem(at: url)
+    }
+
+    /// Resolved path components, canonically composed and lowercased, as the guard compares them.
+    static func comparable(_ url: URL) -> [String] {
+        ((try? PathGuard.resolve(url)) ?? url.standardizedFileURL).path(percentEncoded: false)
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .map { $0.precomposedStringWithCanonicalMapping.lowercased() }
+    }
+
+    /// `path` equals `root` or sits inside it.
+    static func isInside(_ path: [String], _ root: [String]) -> Bool {
+        path.count >= root.count && zip(path, root).allSatisfy(==)
+    }
+}

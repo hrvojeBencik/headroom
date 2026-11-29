@@ -62,3 +62,10 @@ Use a spare USB stick only, never your own SSD.
 - [ ] Open an app that has a file open on the stick, then Eject: the alert reads "<drive> is in use by <app>. Quit it and try again."
 - [ ] With the main window closed, Eject from the menu bar works.
 - [ ] Unplug the stick: it leaves Drives, Overview and the panel within a few seconds. With no drives Drives shows "Connect an external drive".
+
+## Task 21
+
+Run once the relocation screens exist. Use a spare APFS USB stick and a throwaway folder such as `~/HeadroomTest` with a few files, a subfolder named `My App č` and a link; never your real `~/Projects`.
+
+- [ ] Relocate `~/HeadroomTest`, then unplug the stick during the copy: the move fails, `~/HeadroomTest` is still a real folder with every file, there is no `~/.HeadroomTest.headroom-backup`, and after replugging there is no `HeadroomTest` folder on the stick.
+- [ ] Relocate again with the stick plugged in: `~/HeadroomTest` becomes a link, Finder opens it on the stick, and `~/.HeadroomTest.headroom-backup` exists. Undo brings the real folder back and removes the stick copy.
