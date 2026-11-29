@@ -64,3 +64,19 @@ import Testing
         try await FolderVerifier.verify(source: t.root.appending(path: "a"), copy: t.root.appending(path: "c"))
     }
 }
+
+@Test func folderVerifierIgnoresFinderDSStoreOnly() async throws {
+    let t = TempHome(); defer { t.remove() }
+    let day = Date(timeIntervalSince1970: 1_767_225_600)
+    t.file("a/x.txt", bytes: 10, modified: day)
+    t.file("b/x.txt", bytes: 10, modified: day)
+    t.file("b/.DS_Store", bytes: 6_148, modified: day.addingTimeInterval(600))      // Finder opened the copy
+    t.file("b/sub/.ds_store", bytes: 100, modified: day.addingTimeInterval(600)); t.dir("a/sub")
+    try await FolderVerifier.verify(source: t.root.appending(path: "a"), copy: t.root.appending(path: "b"))
+
+    t.file("c/x.txt", bytes: 10, modified: day)
+    t.file("c/.DS_Store.bak", bytes: 5, modified: day); t.dir("c/sub")
+    await #expect(throws: VerificationMismatch([.init(field: "files", source: 1, copy: 2), .init(field: "bytes", source: 10, copy: 15)])) {
+        try await FolderVerifier.verify(source: t.root.appending(path: "a"), copy: t.root.appending(path: "c"))
+    }
+}

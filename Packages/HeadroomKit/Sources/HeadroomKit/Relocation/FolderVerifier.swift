@@ -24,10 +24,14 @@ public struct VerificationMismatch: Error, Equatable {
 }
 
 public enum FolderVerifier {
+    /// Finder view metadata, written into a folder just by opening it in Finder. Ignored on both sides.
+    static let ignoredFileNames: Set<String> = [".DS_Store"]
+
     /// Compares file, link and folder counts, logical bytes and the newest file modification (to the whole second,
-    /// which every drive format keeps), and throws `VerificationMismatch` listing all that differ.
+    /// which every drive format keeps), and throws `VerificationMismatch` listing all that differ. Files named
+    /// `.DS_Store` (any letter case) are left out of every field; nothing else is.
     public static func verify(source: URL, copy: URL) async throws {
-        let sizes = SizeCalculator()
+        let sizes = SizeCalculator(ignoringFileNames: ignoredFileNames)
         let a = try await sizes.measure(source)
         let b = try await sizes.measure(copy)
         let seconds = { (m: FolderMeasurement) in m.newestModification.map { Int64($0.timeIntervalSince1970.rounded(.down)) } ?? 0 }

@@ -321,8 +321,9 @@ public actor Relocator {
     /// Removes the link, renames the backup back, deletes the drive copy and forgets the relocation.
     ///
     /// Before touching anything it verifies the backup against the drive copy: files written through the link exist
-    /// only on the drive, so a difference refuses with `driveCopyChanged`. A source that is already missing (an earlier
-    /// Undo stopped after removing the link) is accepted, so Undo can be retried.
+    /// only on the drive, so a difference refuses with `driveCopyChanged`. Undo can be retried after an interruption:
+    /// a missing source (stopped after removing the link) is accepted, and a real source folder with no backup
+    /// (stopped after renaming the backup back) is finished by `finishUndo`.
     public func undo(_ id: UUID, drive: Drive) async throws {
         let record = try await find(id)
         guard record.state == .awaitingConfirmation else { throw RelocatorError.wrongState(record.state) }
@@ -332,8 +333,12 @@ public actor Relocator {
         let source = Files.plain(URL(filePath: record.sourcePath))
         let backup = try backupOf(record, source: source)
         let dest = Files.destination(mount, record.destinationPath)
-        guard Files.kind(backup) == .directory else { throw RelocatorError.backupMissing }
         let sourceKind = Files.kind(source)
+        if sourceKind == .directory && Files.kind(backup) == .missing {
+            try await finishUndo(record, source: source, dest: dest, drive: drive, mount: mount)
+            return
+        }
+        guard Files.kind(backup) == .directory else { throw RelocatorError.backupMissing }
         guard sourceKind == .link || sourceKind == .missing else { throw RelocatorError.sourceNotLink }
         // With the drive copy gone there is nothing to lose: the backup is all there is.
         if Files.kind(dest) != .missing {
@@ -364,6 +369,21 @@ public actor Relocator {
         try await store.remove(id: id)
         try await writeMarker(drive: drive, mount: mount)
         if let copyError { throw copyError }
+    }
+
+    /// Finishes an Undo that stopped after renaming the backup back: the source is a real folder again and the backup
+    /// is gone. The drive copy is deleted only when it matches the source; otherwise nothing is touched.
+    private func finishUndo(_ record: Relocation, source: URL, dest: URL, drive: Drive, mount: URL) async throws {
+        if Files.kind(dest) != .missing {
+            do {
+                try await FolderVerifier.verify(source: source, copy: dest)
+            } catch is VerificationMismatch {
+                throw RelocatorError.driveCopyChanged
+            }
+        }
+        try Files.removeIfPresent(dest, guard: try await makeGuard(drive: drive, adding: nil))
+        try await store.remove(id: record.id)
+        try await writeMarker(drive: drive, mount: mount)
     }
 
     /// The backup path the record holds, which must be the backup name next to the source.

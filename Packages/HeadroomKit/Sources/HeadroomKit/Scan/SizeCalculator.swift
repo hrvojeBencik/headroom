@@ -33,11 +33,25 @@ public struct SizeCalculator: Sendable {
     ]
 
     private let onEntriesVisited: (@Sendable (Int) -> Void)?
+    /// Lowercased names of regular files left out of every count.
+    private let ignoredFileNames: Set<String>
 
-    public init() { onEntriesVisited = nil }
+    public init() {
+        onEntriesVisited = nil
+        ignoredFileNames = []
+    }
+
+    /// Leaves regular files with these names (compared case-insensitively) out of every count inside a folder.
+    init(ignoringFileNames names: Set<String>) {
+        onEntriesVisited = nil
+        ignoredFileNames = Set(names.map { $0.lowercased() })
+    }
 
     /// Test hook: called every `checkInterval` entries, just before the cancellation check.
-    init(onEntriesVisited: (@Sendable (Int) -> Void)?) { self.onEntriesVisited = onEntriesVisited }
+    init(onEntriesVisited: (@Sendable (Int) -> Void)?) {
+        self.onEntriesVisited = onEntriesVisited
+        ignoredFileNames = []
+    }
 
     public func measure(_ url: URL) async throws -> FolderMeasurement {
         try Task.checkCancellation()
@@ -81,6 +95,8 @@ public struct SizeCalculator: Sendable {
                 try Task.checkCancellation()
             }
             guard let values = try? item.resourceValues(forKeys: keySet) else { continue }
+            if values.isRegularFile == true, !ignoredFileNames.isEmpty,
+               ignoredFileNames.contains(item.lastPathComponent.lowercased()) { continue }
             total.add(values)
         }
         try Task.checkCancellation()

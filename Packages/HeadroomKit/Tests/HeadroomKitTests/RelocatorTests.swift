@@ -851,3 +851,46 @@ private final class LockedCount: @unchecked Sendable {
     var value: Int { lock.withLock { stored } }
     func increment() { lock.withLock { stored += 1 } }
 }
+
+@Test func undoAllowsFinderDSStoreOnDriveCopy() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    f.home.file("Projects/.DS_Store", bytes: 6_148)  // Finder opened ~/Projects, writing onto the drive
+
+    try await f.relocator.undo(record.id, drive: f.drive())
+    #expect(kind(f.projects) == .folder)
+    #expect(kind(f.projects.appending(path: "app/main.swift")) == .file)
+    #expect(kind(f.driveProjects) == .missing)
+    #expect(try await f.store.all().isEmpty)
+}
+
+@Test func undoCompletesAfterCrashAfterRenameBack() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    // The first Undo removed the link and renamed the backup back, then stopped.
+    #expect(unlink(f.projects.path(percentEncoded: false)) == 0)
+    try FileManager.default.moveItem(at: f.backup, to: f.projects)
+
+    try await f.relocator.undo(record.id, drive: f.drive())
+
+    #expect(kind(f.projects) == .folder)
+    #expect(kind(f.projects.appending(path: "app/main.swift")) == .file)
+    #expect(kind(f.driveProjects) == .missing)
+    #expect(try await f.store.all().isEmpty)
+}
+
+@Test func undoTailRefusedWhenDriveCopyDiffers() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    #expect(unlink(f.projects.path(percentEncoded: false)) == 0)
+    try FileManager.default.moveItem(at: f.backup, to: f.projects)
+    f.driveRoot.file("Projects/app/only-on-drive.swift", bytes: 10)
+
+    await #expect(throws: RelocatorError.driveCopyChanged) { try await f.relocator.undo(record.id, drive: f.drive()) }
+    #expect(kind(f.projects.appending(path: "app/main.swift")) == .file)
+    #expect(kind(f.driveProjects.appending(path: "app/only-on-drive.swift")) == .file)
+    #expect(try await f.store.all().count == 1)
+}
