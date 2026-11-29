@@ -76,3 +76,39 @@ private func drive(_ uuid: String, mount: URL?) -> Drive {
     #expect(zones.map(\.kind) == [.headroomFolder, .relocationDestination, .projectRoot])
     #expect(DriveZone.zones(drives: [drive("U2", mount: nil)], relocations: [r], projectRoots: [code]).isEmpty)
 }
+
+@Test func destinationPathValidation() {
+    for bad in ["../../Applications", "", ".", "/Applications", "Headroom/../..", "Headroom//x", "Headroom/./x", "Headroom/"] {
+        #expect(!Relocation.isValidDestinationPath(bad), "\(bad)")
+    }
+    for good in ["Projects", "Headroom/npm"] { #expect(Relocation.isValidDestinationPath(good)) }
+}
+
+@Test func zonesSkipInvalidDestinations() throws {
+    let t = TempHome(); defer { t.remove() }
+    let mount = t.dir("T7"), outside = t.dir("Outside")
+    try FileManager.default.createSymbolicLink(at: mount.appending(path: "Escape"), withDestinationURL: outside)
+    let bad = ["../../Applications", "", ".", "/Applications", "Headroom/../..", "Escape"].map { reloc(dest: $0) }
+    let good = reloc(dest: "Headroom/npm")
+    let zones = DriveZone.zones(drives: [drive("U1", mount: mount)], relocations: bad + [good], projectRoots: [])
+    #expect(zones.map(\.kind) == [.headroomFolder, .relocationDestination])
+    #expect(zones[1].root.path(percentEncoded: false).hasSuffix("/T7/Headroom/npm"))
+}
+
+@Test func storeRejectsInvalidDestination() async throws {
+    let t = TempHome(); defer { t.remove() }
+    let store = RelocationStore(fileURL: t.root.appending(path: "relocations.json"))
+    await #expect(throws: RelocationStoreError.invalidDestination) { try await store.upsert(reloc(dest: "../x")) }
+    #expect(try await store.all().isEmpty)
+}
+
+@Test func corruptFileThrowsAndRemoveMissingIsNoOp() async throws {
+    let t = TempHome(); defer { t.remove() }
+    let url = t.root.appending(path: "relocations.json")
+    let store = RelocationStore(fileURL: url)
+    try await store.upsert(reloc())
+    try await store.remove(id: UUID())
+    #expect(try await store.all().count == 1)
+    try Data("not json".utf8).write(to: url)
+    await #expect(throws: (any Error).self) { try await store.all() }
+}

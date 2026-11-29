@@ -33,6 +33,14 @@ public struct Relocation: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
+public extension Relocation {
+    /// A destination is a relative path of plain components: non-empty, no leading "/", no ".", ".." or empty component.
+    static func isValidDestinationPath(_ p: String) -> Bool {
+        guard !p.isEmpty, !p.hasPrefix("/"), !p.contains("\0") else { return false }
+        return p.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+}
+
 public extension DriveZone {
     /// Zones for every mounted drive: its Headroom folder, then its relocation destinations (input order),
     /// then the project roots that resolve to a path strictly inside the mount path.
@@ -41,19 +49,26 @@ public extension DriveZone {
         for drive in drives {
             guard let mount = drive.mountPath else { continue }
             result.append(DriveZone(root: mount.appending(path: "Headroom", directoryHint: .notDirectory), kind: .headroomFolder))
-            for r in relocations where r.driveVolumeUUID == drive.volumeUUID {
-                result.append(DriveZone(root: mount.appending(path: r.destinationPath, directoryHint: .notDirectory), kind: .relocationDestination))
-            }
             let mountComponents = comparable((try? PathGuard.resolve(mount)) ?? mount.standardizedFileURL)
+            for r in relocations where r.driveVolumeUUID == drive.volumeUUID {
+                guard Relocation.isValidDestinationPath(r.destinationPath) else { continue }
+                let root = mount.appending(path: r.destinationPath, directoryHint: .notDirectory)
+                guard let resolved = try? PathGuard.resolve(root), isStrictlyInside(comparable(resolved), mountComponents) else { continue }
+                result.append(DriveZone(root: root, kind: .relocationDestination))
+            }
             for root in projectRoots {
                 guard let resolved = try? PathGuard.resolve(root) else { continue }
                 let c = comparable(resolved)
-                if c.count > mountComponents.count, zip(c, mountComponents).allSatisfy({ $0 == $1 }) {
+                if isStrictlyInside(c, mountComponents) {
                     result.append(DriveZone(root: resolved, kind: .projectRoot))
                 }
             }
         }
         return result
+    }
+
+    private static func isStrictlyInside(_ c: [String], _ root: [String]) -> Bool {
+        c.count > root.count && zip(c, root).allSatisfy { $0 == $1 }
     }
 
     private static func comparable(_ url: URL) -> [String] {
