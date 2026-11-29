@@ -27,19 +27,25 @@ public enum DiskutilParsing {
         dictionary(data)?["Internal"] as? Bool
     }
 
-    /// Volume names on a disk from `diskutil list -plist <disk>` output, in order: for each disk entry its
-    /// `APFSVolumes` names, then its `Partitions` names. Empty names are skipped.
-    public static func volumeNames(fromListPlist data: Data) -> [String] {
-        guard let disks = dictionary(data)?["AllDisksAndPartitions"] as? [[String: Any]] else { return [] }
-        var names: [String] = []
-        for disk in disks {
-            for key in ["APFSVolumes", "Partitions"] {
-                for entry in disk[key] as? [[String: Any]] ?? [] {
-                    if let name = entry["VolumeName"] as? String, !name.isEmpty { names.append(name) }
-                }
+    /// Volume names on one physical disk from the full `diskutil list -plist` output (no disk argument).
+    /// APFS volumes live in a synthesized container disk, so this takes the entry whose `DeviceIdentifier`
+    /// is `disk` (its `Partitions` names) plus every entry whose `APFSPhysicalStores` name a slice of `disk`
+    /// (its `APFSVolumes` names). Empty names and "EFI" are skipped; order is kept.
+    public static func volumeNames(onPhysicalDisk disk: String, fromFullListPlist data: Data) -> [String] {
+        guard let entries = dictionary(data)?["AllDisksAndPartitions"] as? [[String: Any]] else { return [] }
+        func names(_ entry: [String: Any], _ key: String) -> [String] {
+            (entry[key] as? [[String: Any]] ?? []).compactMap { $0["VolumeName"] as? String }
+                .filter { !$0.isEmpty && $0 != "EFI" }
+        }
+        var result: [String] = []
+        for entry in entries {
+            if entry["DeviceIdentifier"] as? String == disk { result += names(entry, "Partitions") }
+            let stores = (entry["APFSPhysicalStores"] as? [[String: Any]] ?? []).compactMap { $0["DeviceIdentifier"] as? String }
+            if stores.contains(where: { $0.wholeMatch(of: /(disk\d+)s\d+/)?.1 == Substring(disk) }) {
+                result += names(entry, "APFSVolumes")
             }
         }
-        return names
+        return result
     }
 
     /// Process name from text like `dissented by PID 812 (/Applications/Visual Studio Code.app/...)`.

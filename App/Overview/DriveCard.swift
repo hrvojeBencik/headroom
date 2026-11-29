@@ -8,11 +8,16 @@ struct DriveCard: View {
 
     var body: some View {
         if compact {
-            HStack {
-                Text(drive.name).fontWeight(.medium).lineLimit(1)
-                Spacer()
-                freeSpace.foregroundStyle(.secondary)
-                EjectButton(drive: drive)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(drive.name).fontWeight(.medium).lineLimit(1)
+                    Spacer()
+                    freeSpace.foregroundStyle(.secondary)
+                }
+                HStack {
+                    Spacer()
+                    EjectButton(drive: drive, showsName: true)
+                }
             }
         } else {
             GroupBox {
@@ -46,11 +51,12 @@ struct DriveCard: View {
 struct EjectButton: View {
     @Environment(AppModel.self) private var model
     let drive: Drive
+    var showsName = false
     @State private var isEjecting = false
     @State private var errorMessage: String?
 
     var body: some View {
-        Button("Eject") {
+        Button(showsName ? "Eject \(drive.name)" : "Eject") {
             isEjecting = true
             Task {
                 defer { isEjecting = false }
@@ -62,8 +68,8 @@ struct EjectButton: View {
             }
         }
         .accessibilityLabel("Eject \(drive.name)")
-        .disabled(isEjecting || !drive.physicalDiskResolved)
-        .help(drive.physicalDiskResolved ? "Eject \(drive.name)" : Drive.unresolvedHelp)
+        .disabled(isEjecting || !drive.physicalDiskResolved || model.isErasing(drive))
+        .helpIf(drive.physicalDiskResolved ? nil : Drive.unresolvedHelp)
         .alert("Could not eject", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -80,5 +86,12 @@ struct EjectButton: View {
         case .failed(let text):
             String(localized: "\(drive) could not be ejected: \(text)")
         }
+    }
+}
+
+extension View {
+    /// Adds a tooltip only when there is text for it.
+    @ViewBuilder func helpIf(_ text: String?) -> some View {
+        if let text { help(text) } else { self }
     }
 }

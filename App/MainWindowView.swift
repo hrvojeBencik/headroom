@@ -22,5 +22,8 @@ struct MainWindowView: View {
         }
         .frame(minWidth: 720, minHeight: 460)
         .tracksWindowPresence()
+        .sheet(item: Bindable(model).eraseSheetDrive) { drive in
+            EraseSheet(drive: drive)
+        }
     }
 }

@@ -3,7 +3,6 @@ import HeadroomKit
 
 struct DrivesView: View {
     @Environment(AppModel.self) private var model
-    @State private var eraseTarget: Drive?
 
     var body: some View {
         Group {
@@ -21,9 +20,6 @@ struct DrivesView: View {
             }
         }
         .navigationTitle("Drives")
-        .sheet(item: $eraseTarget) { drive in
-            EraseSheet(drive: drive)
-        }
     }
 
     private func driveBox(_ drive: Drive) -> some View {
@@ -51,9 +47,9 @@ struct DrivesView: View {
                     }
                     Spacer()
                     if drive.format.rating != .ready {
-                        Button("Erase as APFS…") { eraseTarget = drive }
-                            .disabled(!drive.physicalDiskResolved)
-                            .help(drive.physicalDiskResolved ? "" : Drive.unresolvedHelp)
+                        Button("Erase as APFS…") { model.presentErase(drive) }
+                            .disabled(!drive.physicalDiskResolved || model.erasingDriveID != nil)
+                            .helpIf(drive.physicalDiskResolved ? nil : Drive.unresolvedHelp)
                     }
                     EjectButton(drive: drive)
                 }

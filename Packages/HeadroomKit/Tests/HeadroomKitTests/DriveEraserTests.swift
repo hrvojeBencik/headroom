@@ -331,3 +331,24 @@ private func erase(_ runner: FakeRunner, _ d: Drive = drive(), name: String = "T
         #expect(runner.calls.isEmpty)
     }
 }
+
+@Suite struct DriveEraserVolumeListTests {
+    @Test func listsWithoutDiskArgumentAndFiltersToTheDrivesDisk() async throws {
+        let data = try Data(contentsOf: #require(Bundle.module.url(
+            forResource: "diskutil-list-apfs-image", withExtension: "plist", subdirectory: "Fixtures")))
+        let runner = FakeRunner([ProcessResult(exitCode: 0, stdout: String(decoding: data, as: UTF8.self), stderr: "")])
+        let names = try await DriveEraser(runner: runner).volumeNames(on: drive(physicalDisk: "disk46", format: .apfs))
+        #expect(names == ["FixtureVol"])
+        #expect(runner.calls == [.init(executable: "/usr/sbin/diskutil", arguments: ["list", "-plist"], timeout: .seconds(30))])
+    }
+
+    @Test func failureThrowsAndUnresolvedNeverRuns() async throws {
+        let failing = FakeRunner([ProcessResult(exitCode: 1, stdout: "", stderr: "boom")])
+        await #expect(throws: EraseError.failed("boom")) { try await DriveEraser(runner: failing).volumeNames(on: drive()) }
+        let untouched = FakeRunner()
+        await #expect(throws: EraseRefusal.unresolvedDisk) {
+            try await DriveEraser(runner: untouched).volumeNames(on: drive(resolved: false))
+        }
+        #expect(untouched.calls.isEmpty)
+    }
+}

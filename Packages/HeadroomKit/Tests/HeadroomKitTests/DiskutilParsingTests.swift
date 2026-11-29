@@ -64,24 +64,35 @@ import Foundation
         #expect(DiskutilParsing.blockingProcess(fromEjectError: "Volume busy") == nil)
     }
 
-    @Test func volumeNamesFromListPlist() throws {
+    @Test func volumeNamesFromCapturedAPFSImage() throws {
+        let data = try fixture("diskutil-list-apfs-image")
+        #expect(DiskutilParsing.volumeNames(onPhysicalDisk: "disk46", fromFullListPlist: data) == ["FixtureVol"])
+        // The synthesized container disk is not a physical disk, and disk4 is not a prefix match for disk46.
+        #expect(DiskutilParsing.volumeNames(onPhysicalDisk: "disk47", fromFullListPlist: data).isEmpty)
+        #expect(DiskutilParsing.volumeNames(onPhysicalDisk: "disk4", fromFullListPlist: data).isEmpty)
+    }
+
+    @Test func volumeNamesCombinePartitionsAndContainersAndSkipEFI() throws {
         let data = try plist(["AllDisksAndPartitions": [
             ["DeviceIdentifier": "disk4", "Partitions": [
                 ["DeviceIdentifier": "disk4s1", "VolumeName": "EFI"],
-                ["DeviceIdentifier": "disk4s2", "Content": "Apple_APFS"],
+                ["DeviceIdentifier": "disk4s2", "VolumeName": "Plain"],
                 ["DeviceIdentifier": "disk4s3", "VolumeName": ""],
+                ["DeviceIdentifier": "disk4s4", "Content": "Apple_APFS"],
             ]],
-            ["DeviceIdentifier": "disk5", "APFSVolumes": [
+            ["DeviceIdentifier": "disk5", "APFSPhysicalStores": [["DeviceIdentifier": "disk4s4"]], "APFSVolumes": [
                 ["DeviceIdentifier": "disk5s1", "VolumeName": "T7 1"],
                 ["DeviceIdentifier": "disk5s2", "VolumeName": ""],
-                ["DeviceIdentifier": "disk5s3", "VolumeName": "Data"],
+            ]],
+            ["DeviceIdentifier": "disk6", "APFSPhysicalStores": [["DeviceIdentifier": "disk9s2"]], "APFSVolumes": [
+                ["DeviceIdentifier": "disk6s1", "VolumeName": "Other"],
             ]],
         ]])
-        #expect(DiskutilParsing.volumeNames(fromListPlist: data) == ["EFI", "T7 1", "Data"])
+        #expect(DiskutilParsing.volumeNames(onPhysicalDisk: "disk4", fromFullListPlist: data) == ["Plain", "T7 1"])
     }
 
     @Test func volumeNamesGarbageGivesEmpty() throws {
-        #expect(DiskutilParsing.volumeNames(fromListPlist: Data("nope".utf8)).isEmpty)
-        #expect(DiskutilParsing.volumeNames(fromListPlist: try plist(["Other": 1])).isEmpty)
+        #expect(DiskutilParsing.volumeNames(onPhysicalDisk: "disk4", fromFullListPlist: Data("nope".utf8)).isEmpty)
+        #expect(DiskutilParsing.volumeNames(onPhysicalDisk: "disk4", fromFullListPlist: try plist(["Other": 1])).isEmpty)
     }
 }

@@ -28,6 +28,7 @@ public struct DriveEraser: Sendable {
     private static let diskutil = "/usr/sbin/diskutil"
     private static let ejectTimeout: Duration = .seconds(60)
     private static let infoTimeout: Duration = .seconds(10)
+    private static let listTimeout: Duration = .seconds(30)
 
     private let runner: any ProcessRunning
 
@@ -66,6 +67,16 @@ public struct DriveEraser: Sendable {
         if result.exitCode == 0 { return }
         if Self.isPermissionError(result) { throw EraseError.needsAdministrator }
         throw EraseError.failed(Self.message(result))
+    }
+
+    /// Volume names on the drive's physical disk, from the full `diskutil list -plist` (read-only, no disk
+    /// argument: APFS volumes live in a separate synthesized disk that a per-disk listing leaves out).
+    public func volumeNames(on drive: Drive) async throws -> [String] {
+        let disk = drive.physicalDiskBsdName
+        guard drive.physicalDiskResolved, Self.isPhysicalDisk(disk) else { throw EraseRefusal.unresolvedDisk }
+        let result = try await runner.run(Self.diskutil, ["list", "-plist"], timeout: Self.listTimeout)
+        guard result.exitCode == 0 else { throw EraseError.failed(Self.message(result)) }
+        return DiskutilParsing.volumeNames(onPhysicalDisk: disk, fromFullListPlist: Data(result.stdout.utf8))
     }
 
     public func eject(_ drive: Drive) async throws(EjectError) {

@@ -57,6 +57,11 @@ struct DiskStatus: Equatable {
     }
 }
 
+/// Another erase is already running.
+struct EraseInProgress: Error, LocalizedError {
+    var errorDescription: String? { String(localized: "Another erase is already running.") }
+}
+
 @MainActor @Observable
 final class AppModel {
     var selection: SidebarItem = .overview
@@ -80,6 +85,11 @@ final class AppModel {
     var selectedHistoryRunID: CleanRun.ID?
     /// Mounted external drives, refreshed on every mount, unmount and rename.
     var drives: [Drive] = []
+    /// The drive an erase is running on, held here so navigation cannot lose it.
+    var erasingDriveID: Drive.ID?
+    var lastEraseResult: EraseResult?
+    /// The drive the erase sheet is open for.
+    var eraseSheetDrive: Drive?
 
     @ObservationIgnored private var services: AppServices
     @ObservationIgnored private var scanTask: Task<Void, Never>?
@@ -380,20 +390,55 @@ final class AppModel {
         if drives != current { drives = current }
     }
 
-    /// Volume names on the drive's physical disk, from `diskutil list -plist` (read-only). Nil when the
-    /// command failed.
-    func volumeNames(on drive: Drive) async -> [String]? {
+    /// Volume names on the drive's physical disk (read-only listing).
+    func volumeNames(on drive: Drive) async throws -> [String] {
         await bootstrapTask?.value
-        guard drive.physicalDiskResolved,
-              let result = try? await services.runner.run(
-                "/usr/sbin/diskutil", ["list", "-plist", drive.physicalDiskBsdName], timeout: .seconds(30)),
-              result.exitCode == 0
-        else { return nil }
-        return DiskutilParsing.volumeNames(fromListPlist: Data(result.stdout.utf8))
+        return try await services.driveEraser.volumeNames(on: drive)
+    }
+
+    func isErasing(_ drive: Drive) -> Bool { erasingDriveID == drive.id }
+
+    /// Opens the erase sheet, hosted by the main window, so it survives sidebar changes.
+    func presentErase(_ drive: Drive) {
+        guard erasingDriveID == nil else { return }
+        lastEraseResult = nil
+        eraseSheetDrive = drive
+    }
+
+    func dismissEraseSheet() {
+        guard erasingDriveID == nil else { return }
+        eraseSheetDrive = nil
+        lastEraseResult = nil
+    }
+
+    /// Runs the erase in a model-owned task, so the outcome is kept whatever the views do meanwhile.
+    func startErase(_ drive: Drive, newName: String) {
+        guard erasingDriveID == nil else { return }
+        erasingDriveID = drive.id
+        lastEraseResult = nil
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.performErase(drive, newName: newName)
+                self.lastEraseResult = .done
+            } catch {
+                Log.app.error("Erase failed: \(error.localizedDescription, privacy: .public)")
+                self.lastEraseResult = EraseResult(error: error)
+            }
+            self.erasingDriveID = nil
+        }
     }
 
     /// Erases the drive's whole physical disk as APFS. `DriveMonitor` lists only external, non-startup volumes.
+    /// Refuses while another erase runs.
     func erase(_ drive: Drive, newName: String) async throws {
+        guard erasingDriveID == nil else { throw EraseInProgress() }
+        erasingDriveID = drive.id
+        defer { erasingDriveID = nil }
+        try await performErase(drive, newName: newName)
+    }
+
+    private func performErase(_ drive: Drive, newName: String) async throws {
         await bootstrapTask?.value
         // Task 23 sums the AppModel.relocations that live on this drive here; until then none exist.
         let relocationCount = 0
@@ -404,6 +449,7 @@ final class AppModel {
     }
 
     func eject(_ drive: Drive) async throws(EjectError) {
+        if isErasing(drive) { throw .failed(String(localized: "The drive is being erased.")) }
         await bootstrapTask?.value
         try await services.driveEraser.eject(drive)
         await reloadDrives()

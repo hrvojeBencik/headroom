@@ -5,48 +5,48 @@ import HeadroomKit
 /// Confirms and runs "Erase as APFS". The Erase button enables only when the typed text equals the drive name
 /// exactly. Return and Esc cancel; the destructive button has no shortcut.
 struct EraseSheet: View {
-    private enum Phase: Equatable {
-        case confirm
-        case erasing
-        case done
-        case failed(String, needsAdministrator: Bool)
-    }
-
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     let drive: Drive
 
     @State private var newName: String
     @State private var typedName = ""
     @State private var volumes: [String]?
     @State private var volumesLoaded = false
-    @State private var phase = Phase.confirm
 
     init(drive: Drive) {
         self.drive = drive
         _newName = State(initialValue: drive.name)
     }
 
-    private var isErasing: Bool { phase == .erasing }
+    private var isErasing: Bool { model.isErasing(drive) }
+    private var result: EraseResult? { model.lastEraseResult }
     private var nameIsValid: Bool { DriveEraser.isValidName(newName) }
-    private var canErase: Bool { typedName == drive.name && nameIsValid && phase != .erasing }
+    private var isConnected: Bool { model.drives.contains { $0.id == drive.id } }
+    /// Erase enables only after the volume list loaded, with the exact name typed and the drive still connected.
+    private var canErase: Bool {
+        typedName == drive.name && nameIsValid && volumes != nil && isConnected && model.erasingDriveID == nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Erase \(drive.name) as APFS").font(.headline)
-            switch phase {
-            case .done:
+            if result == .done {
                 doneContent
-            default:
+            } else {
                 confirmContent
             }
         }
         .padding(20)
         .frame(width: 440)
         .interactiveDismissDisabled(isErasing)
-        .onExitCommand { if !isErasing { dismiss() } }
+        .onExitCommand { model.dismissEraseSheet() }
         .task {
-            volumes = await model.volumeNames(on: drive)
+            do {
+                volumes = try await model.volumeNames(on: drive)
+            } catch {
+                Log.app.error("Volume list failed: \(error.localizedDescription, privacy: .public)")
+                volumes = nil
+            }
             volumesLoaded = true
         }
     }
@@ -70,7 +70,7 @@ struct EraseSheet: View {
             TextField("Type \(drive.name) to confirm", text: $typedName)
                 .disabled(isErasing)
         }
-        if case .failed(let message, let needsAdministrator) = phase {
+        if case .failed(let message, let needsAdministrator) = result {
             VStack(alignment: .leading, spacing: 6) {
                 Text(message)
                     .font(.callout)
@@ -83,13 +83,16 @@ struct EraseSheet: View {
                 }
             }
         }
+        if !isConnected && !isErasing {
+            Text("This drive is no longer connected.").font(.callout).foregroundStyle(.secondary)
+        }
         HStack {
             if isErasing { ProgressView().controlSize(.small) }
             Spacer()
             Button("Erase", role: .destructive, action: startErase)
                 .tint(.red)
                 .disabled(!canErase)
-            Button("Cancel", role: .cancel) { dismiss() }
+            Button("Cancel", role: .cancel) { model.dismissEraseSheet() }
                 .keyboardShortcut(.defaultAction)
                 .disabled(isErasing)
         }
@@ -137,7 +140,7 @@ struct EraseSheet: View {
             .fixedSize(horizontal: false, vertical: true)
         HStack {
             Spacer()
-            Button("Done") { dismiss() }
+            Button("Done") { model.dismissEraseSheet() }
                 .keyboardShortcut(.defaultAction)
         }
     }
@@ -146,63 +149,6 @@ struct EraseSheet: View {
 
     private func startErase() {
         guard canErase else { return }
-        phase = .erasing
-        let name = newName
-        Task {
-            do {
-                try await model.erase(drive, newName: name)
-                phase = .done
-            } catch {
-                phase = Self.failure(for: error)
-            }
-        }
-    }
-
-    private static func failure(for error: Error) -> Phase {
-        if let refusal = error as? EraseRefusal {
-            return .failed(message(for: refusal), needsAdministrator: false)
-        }
-        if let eraseError = error as? EraseError {
-            switch eraseError {
-            case .needsAdministrator:
-                return .failed(
-                    String(localized: "macOS needs administrator rights to erase this drive. Open Disk Utility, select the drive, and click Erase."),
-                    needsAdministrator: true)
-            case .failed(let text):
-                return .failed(text, needsAdministrator: false)
-            }
-        }
-        if let processError = error as? ProcessError {
-            return .failed(message(for: processError), needsAdministrator: false)
-        }
-        if error is CancellationError {
-            return .failed(String(localized: "Cancelled"), needsAdministrator: false)
-        }
-        return .failed(error.localizedDescription, needsAdministrator: false)
-    }
-
-    static func message(for refusal: EraseRefusal) -> String {
-        switch refusal {
-        case .driveChanged:
-            String(localized: "The drive changed since you confirmed. Nothing was erased.")
-        case .unresolvedDisk:
-            Drive.unresolvedHelp
-        case .holdsRelocations(let count):
-            String(localized: "This drive holds \(count) relocated folders. Move them back first.")
-        case .invalidName:
-            String(localized: "Use a name of 1 to 255 bytes without / or : or control characters.")
-        case .startupDisk, .internalDisk:
-            String(localized: "Headroom does not erase internal or startup disks.")
-        case .invalidDisk:
-            String(localized: "This is not an external physical disk.")
-        }
-    }
-
-    private static func message(for error: ProcessError) -> String {
-        switch error {
-        case .notFound(let executable): String(localized: "Not found: \(executable)")
-        case .timedOut(let seconds): String(localized: "Timed out after \(seconds) seconds")
-        case .launchFailed(let text): text
-        }
+        model.startErase(drive, newName: newName)
     }
 }
