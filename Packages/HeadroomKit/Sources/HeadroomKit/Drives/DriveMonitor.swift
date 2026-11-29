@@ -113,30 +113,46 @@ public final class DriveMonitor: DriveMonitoring, @unchecked Sendable {
               let uuid = values.volumeUUIDString
         else { return nil }
 
-        let kind = description[kDADiskDescriptionVolumeKindKey as String] as? String ?? ""
-        let physical = await physicalDisk(bsdName: bsdName, fallbackFrom: disk)
+        let format = DriveFormat(volumeKind: description[kDADiskDescriptionVolumeKindKey as String] as? String ?? "")
+        let physical = await physicalDisk(bsdName: bsdName, isAPFS: format == .apfs, fallbackFrom: disk)
         return Drive(
             volumeUUID: uuid,
             name: values.volumeLocalizedName ?? url.lastPathComponent,
             bsdName: bsdName,
-            physicalDiskBsdName: physical,
-            format: DriveFormat(volumeKind: kind),
+            physicalDiskBsdName: physical.disk,
+            physicalDiskResolved: physical.resolved,
+            format: format,
             capacityBytes: Int64(values.volumeTotalCapacity ?? 0),
             freeBytes: values.volumeAvailableCapacityForImportantUsage ?? 0,
             mountPath: url
         )
     }
 
-    private func physicalDisk(bsdName: String, fallbackFrom disk: DADisk) async -> String {
+    private func physicalDisk(bsdName: String, isAPFS: Bool, fallbackFrom disk: DADisk) async -> (disk: String, resolved: Bool) {
+        var info: Data?
         if let result = try? await runner.run("diskutil", ["info", "-plist", bsdName], timeout: .seconds(10)),
-           result.exitCode == 0,
-           let name = DiskutilParsing.physicalDisk(fromInfoPlist: Data(result.stdout.utf8)) {
-            return name
+           result.exitCode == 0 {
+            info = Data(result.stdout.utf8)
         }
+        var daWholeDisk: String?
         if let whole = DADiskCopyWholeDisk(disk), let cName = DADiskGetBSDName(whole) {
-            return String(cString: cName)
+            daWholeDisk = String(cString: cName)
         }
-        return bsdName
+        return Self.resolvePhysicalDisk(infoPlist: info, isAPFS: isAPFS, daWholeDisk: daWholeDisk, bsdName: bsdName)
+    }
+
+    /// Pure resolution of a volume's physical disk.
+    /// Parsed `diskutil info` wins; an APFS volume is resolved only with exactly one physical store.
+    /// The DiskArbitration whole disk is a fallback, resolved only for non-APFS volumes
+    /// (for APFS it is the synthesized container). The volume's own BSD name is never resolved.
+    static func resolvePhysicalDisk(infoPlist: Data?, isAPFS: Bool, daWholeDisk: String?,
+                                    bsdName: String) -> (disk: String, resolved: Bool) {
+        if let infoPlist, let parsed = DiskutilParsing.physicalDisk(fromInfoPlist: infoPlist) {
+            let stores = DiskutilParsing.apfsPhysicalStoreCount(fromInfoPlist: infoPlist)
+            return (parsed, isAPFS ? stores == 1 : stores <= 1)
+        }
+        if let daWholeDisk { return (daWholeDisk, !isAPFS) }
+        return (bsdName, false)
     }
 
     private static func key(_ url: URL) -> String { url.standardizedFileURL.path }

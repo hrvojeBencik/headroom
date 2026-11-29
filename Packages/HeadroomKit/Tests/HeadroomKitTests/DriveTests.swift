@@ -64,4 +64,50 @@ import DiskArbitration
             mountedPaths: ["/Volumes/New"], fresh: ["/Volumes/New": "uuid-a"])
         #expect(merged == ["/Volumes/New": "uuid-a"])
     }
+
+    private func info(_ dict: [String: Any]) -> Data {
+        try! PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
+    }
+
+    @Test func resolvesAPFSFromSingleStore() {
+        let r = DriveMonitor.resolvePhysicalDisk(
+            infoPlist: info(["APFSPhysicalStores": [["APFSPhysicalStore": "disk4s2"]], "ParentWholeDisk": "disk5"]),
+            isAPFS: true, daWholeDisk: "disk5", bsdName: "disk5s1")
+        #expect(r.disk == "disk4" && r.resolved)
+    }
+
+    @Test func multipleStoresAreUnresolved() {
+        let r = DriveMonitor.resolvePhysicalDisk(
+            infoPlist: info(["APFSPhysicalStores": [["APFSPhysicalStore": "disk4s2"], ["APFSPhysicalStore": "disk6s2"]]]),
+            isAPFS: true, daWholeDisk: "disk5", bsdName: "disk5s1")
+        #expect(r.disk == "disk4" && !r.resolved)
+    }
+
+    @Test func apfsFallbackToDAWholeDiskIsUnresolved() {
+        let r = DriveMonitor.resolvePhysicalDisk(infoPlist: nil, isAPFS: true, daWholeDisk: "disk5", bsdName: "disk5s1")
+        #expect(r.disk == "disk5" && !r.resolved)
+        let malformed = DriveMonitor.resolvePhysicalDisk(
+            infoPlist: info(["APFSPhysicalStores": [["APFSPhysicalStore": "weird"]]]),
+            isAPFS: true, daWholeDisk: "disk5", bsdName: "disk5s1")
+        #expect(malformed.disk == "disk5" && !malformed.resolved)
+    }
+
+    @Test func apfsWithoutStoreEntryIsUnresolved() {
+        let r = DriveMonitor.resolvePhysicalDisk(infoPlist: info(["ParentWholeDisk": "disk5"]),
+                                                 isAPFS: true, daWholeDisk: "disk5", bsdName: "disk5s1")
+        #expect(!r.resolved)
+    }
+
+    @Test func nonAPFSResolvesFromParentOrDAWholeDisk() {
+        let parsed = DriveMonitor.resolvePhysicalDisk(infoPlist: info(["ParentWholeDisk": "disk7"]),
+                                                      isAPFS: false, daWholeDisk: "disk7", bsdName: "disk7s1")
+        #expect(parsed.disk == "disk7" && parsed.resolved)
+        let fallback = DriveMonitor.resolvePhysicalDisk(infoPlist: nil, isAPFS: false, daWholeDisk: "disk7", bsdName: "disk7s1")
+        #expect(fallback.disk == "disk7" && fallback.resolved)
+    }
+
+    @Test func noWholeDiskAtAllIsUnresolved() {
+        let r = DriveMonitor.resolvePhysicalDisk(infoPlist: nil, isAPFS: false, daWholeDisk: nil, bsdName: "disk7s1")
+        #expect(r.disk == "disk7s1" && !r.resolved)
+    }
 }

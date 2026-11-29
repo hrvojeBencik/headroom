@@ -33,17 +33,23 @@ public struct Drive: Identifiable, Sendable, Equatable {
     public let name: String
     public let bsdName: String
     public let physicalDiskBsdName: String
+    /// False when the physical disk could not be named with certainty: an APFS volume whose
+    /// disk came from the DiskArbitration fallback (the synthesized container), or an APFS
+    /// container with more than one physical store. Erase and Eject refuse such drives.
+    public let physicalDiskResolved: Bool
     public let format: DriveFormat
     public let capacityBytes: Int64
     public let freeBytes: Int64
     public let mountPath: URL?
 
     public init(volumeUUID: String, name: String, bsdName: String, physicalDiskBsdName: String,
-                format: DriveFormat, capacityBytes: Int64, freeBytes: Int64, mountPath: URL?) {
+                physicalDiskResolved: Bool, format: DriveFormat, capacityBytes: Int64, freeBytes: Int64,
+                mountPath: URL?) {
         self.volumeUUID = volumeUUID
         self.name = name
         self.bsdName = bsdName
         self.physicalDiskBsdName = physicalDiskBsdName
+        self.physicalDiskResolved = physicalDiskResolved
         self.format = format
         self.capacityBytes = capacityBytes
         self.freeBytes = freeBytes

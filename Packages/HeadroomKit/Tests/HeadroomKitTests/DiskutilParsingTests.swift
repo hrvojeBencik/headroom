@@ -39,6 +39,21 @@ import Foundation
         #expect(DiskutilParsing.physicalDisk(fromInfoPlist: try plist(["ParentWholeDisk": "disk7"])) == "disk7")
     }
 
+    @Test func apfsStoreCount() throws {
+        #expect(DiskutilParsing.apfsPhysicalStoreCount(fromInfoPlist: try fixture("diskutil-info-apfs")) == 1)
+        #expect(DiskutilParsing.apfsPhysicalStoreCount(fromInfoPlist: try fixture("diskutil-info-exfat")) == 0)
+        let two = try plist(["APFSPhysicalStores": [["APFSPhysicalStore": "disk4s2"], ["APFSPhysicalStore": "disk5s2"]]])
+        #expect(DiskutilParsing.apfsPhysicalStoreCount(fromInfoPlist: two) == 2)
+        #expect(DiskutilParsing.apfsPhysicalStoreCount(fromInfoPlist: Data("nope".utf8)) == 0)
+    }
+
+    @Test func internalFlag() throws {
+        #expect(DiskutilParsing.isInternal(fromInfoPlist: try fixture("diskutil-info-apfs")) == false)
+        #expect(DiskutilParsing.isInternal(fromInfoPlist: try plist(["Internal": true])) == true)
+        #expect(DiskutilParsing.isInternal(fromInfoPlist: try plist(["DeviceIdentifier": "disk4"])) == nil)
+        #expect(DiskutilParsing.isInternal(fromInfoPlist: Data("nope".utf8)) == nil)
+    }
+
     @Test func garbageGivesNil() {
         #expect(DiskutilParsing.physicalDisk(fromInfoPlist: Data("nope".utf8)) == nil)
     }

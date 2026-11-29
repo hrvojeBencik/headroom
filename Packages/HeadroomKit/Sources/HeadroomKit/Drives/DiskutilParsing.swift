@@ -8,14 +8,23 @@ public enum DiskutilParsing {
     /// synthesized container disk; an unrecognised store value gives nil.
     /// Other volumes use `ParentWholeDisk`.
     public static func physicalDisk(fromInfoPlist data: Data) -> String? {
-        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
-            return nil
-        }
+        guard let plist = dictionary(data) else { return nil }
         if let stores = plist["APFSPhysicalStores"] as? [[String: Any]],
            let store = stores.first?["APFSPhysicalStore"] as? String {
             return wholeDisk(ofStore: store)
         }
         return plist["ParentWholeDisk"] as? String
+    }
+
+    /// Number of `APFSPhysicalStores` entries; 0 for non-APFS volumes and unreadable data.
+    /// More than one means the container spans several disks, so no single physical disk can be named.
+    public static func apfsPhysicalStoreCount(fromInfoPlist data: Data) -> Int {
+        (dictionary(data)?["APFSPhysicalStores"] as? [Any])?.count ?? 0
+    }
+
+    /// The `Internal` flag of `diskutil info -plist` output, or nil when it is missing or unreadable.
+    public static func isInternal(fromInfoPlist data: Data) -> Bool? {
+        dictionary(data)?["Internal"] as? Bool
     }
 
     /// Process name from text like `dissented by PID 812 (/Applications/Visual Studio Code.app/...)`.
@@ -27,6 +36,10 @@ public enum DiskutilParsing {
             return String(app.dropLast(4))
         }
         return components.last
+    }
+
+    private static func dictionary(_ data: Data) -> [String: Any]? {
+        try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
     }
 
     private static func wholeDisk(ofStore store: String) -> String? {

@@ -3,6 +3,11 @@ import Foundation
 /// Why an erase was refused before any command ran.
 public enum EraseRefusal: Error, Equatable {
     case startupDisk, internalDisk, holdsRelocations(Int), invalidName, invalidDisk
+    /// The drive's physical disk was never identified with certainty (see `Drive.physicalDiskResolved`).
+    case unresolvedDisk
+    /// Right before erasing, the volume no longer sits on `physicalDiskBsdName`, or that disk
+    /// is internal, or the check could not be completed. Nothing was erased.
+    case driveChanged
 }
 
 /// The erase command ran and failed; the message is its error output, or "Cancelled".
@@ -20,6 +25,7 @@ public struct DriveEraser: Sendable {
     private static let diskutil = "/usr/sbin/diskutil"
     private static let osascript = "/usr/bin/osascript"
     private static let ejectTimeout: Duration = .seconds(60)
+    private static let infoTimeout: Duration = .seconds(10)
 
     private let runner: any ProcessRunning
 
@@ -27,9 +33,12 @@ public struct DriveEraser: Sendable {
         self.runner = runner
     }
 
-    /// 1 to 255 characters, no `/` and no `:`.
+    /// 1 to 255 characters and at most 255 UTF-8 bytes, no `/`, no `:` and no control characters.
     public static func isValidName(_ name: String) -> Bool {
-        (1...255).contains(name.count) && !name.contains("/") && !name.contains(":")
+        (1...255).contains(name.count)
+            && name.utf8.count <= 255
+            && !name.contains("/") && !name.contains(":")
+            && !name.unicodeScalars.contains { $0.properties.generalCategory == .control }
     }
 
     public static func eraseArguments(name: String, physicalDisk: String) -> [String] {
@@ -47,8 +56,9 @@ public struct DriveEraser: Sendable {
         return "do shell script \"\(diskutil) eraseDisk APFS \" & quoted form of \"\(escaped)\" & \" GPT \(physicalDisk)\" with administrator privileges"
     }
 
-    /// Refuses in order: startup disk, internal disk, drive holding relocations, invalid name, invalid disk.
-    /// Then erases as the user, and reruns through the administrator prompt on a permission error.
+    /// Refuses in order: startup disk, internal disk, drive holding relocations, invalid name, invalid disk,
+    /// unresolved disk. Then re-verifies the drive's identity and erases as the user; on a permission
+    /// error it re-verifies again and reruns through the administrator prompt.
     public func erase(_ drive: Drive, newName: String, relocationCount: Int, isInternal: Bool, isStartup: Bool) async throws {
         if isStartup { throw EraseRefusal.startupDisk }
         if isInternal { throw EraseRefusal.internalDisk }
@@ -56,12 +66,15 @@ public struct DriveEraser: Sendable {
         guard Self.isValidName(newName) else { throw EraseRefusal.invalidName }
         let disk = drive.physicalDiskBsdName
         guard Self.isPhysicalDisk(disk) else { throw EraseRefusal.invalidDisk }
+        guard drive.physicalDiskResolved else { throw EraseRefusal.unresolvedDisk }
 
+        try await verifyIdentity(of: drive)
         let result = try await runner.run(Self.diskutil, Self.eraseArguments(name: newName, physicalDisk: disk),
                                           timeout: .commandTimeout)
         if result.exitCode == 0 { return }
-        guard Self.isPermissionError(result) else { throw EraseError.failed(Self.message(result)) }
+        guard Self.isPermissionError(result, name: newName) else { throw EraseError.failed(Self.message(result)) }
 
+        try await verifyIdentity(of: drive)
         let admin = try await runner.run(Self.osascript, ["-e", Self.adminScript(name: newName, physicalDisk: disk)],
                                          timeout: .commandTimeout)
         if admin.exitCode == 0 { return }
@@ -70,6 +83,7 @@ public struct DriveEraser: Sendable {
     }
 
     public func eject(_ drive: Drive) async throws(EjectError) {
+        guard drive.physicalDiskResolved else { throw .failed("Could not identify the drive's physical disk") }
         let disk = drive.physicalDiskBsdName
         guard Self.isPhysicalDisk(disk) else { throw .failed("Not a physical disk: \(disk)") }
 
@@ -93,13 +107,35 @@ public struct DriveEraser: Sendable {
 
     // MARK: Helpers
 
+    /// Guards against BSD name reuse: disk numbers are reassigned when drives come and go, so the
+    /// recorded `physicalDiskBsdName` may now name a different disk. Asks diskutil where the volume
+    /// (by UUID) lives now, and whether that whole disk is internal. Any doubt throws `.driveChanged`.
+    private func verifyIdentity(of drive: Drive) async throws {
+        let disk = drive.physicalDiskBsdName
+        guard UUID(uuidString: drive.volumeUUID) != nil,
+              let volume = await info(drive.volumeUUID),
+              DiskutilParsing.physicalDisk(fromInfoPlist: volume) == disk,
+              DiskutilParsing.apfsPhysicalStoreCount(fromInfoPlist: volume) <= 1,
+              let whole = await info(disk),
+              DiskutilParsing.isInternal(fromInfoPlist: whole) == false
+        else { throw EraseRefusal.driveChanged }
+    }
+
+    /// `diskutil info -plist <identifier>` output, or nil on any failure.
+    private func info(_ identifier: String) async -> Data? {
+        guard let result = try? await runner.run(Self.diskutil, ["info", "-plist", identifier], timeout: Self.infoTimeout),
+              result.exitCode == 0 else { return nil }
+        return Data(result.stdout.utf8)
+    }
+
     /// A whole disk such as `disk4`: no slice, no path, nothing else.
     static func isPhysicalDisk(_ name: String) -> Bool {
         name.wholeMatch(of: /disk[0-9]+/) != nil
     }
 
-    private static func isPermissionError(_ result: ProcessResult) -> Bool {
-        let text = (result.stderr + "\n" + result.stdout).lowercased()
+    /// Permission text in stderr only, after removing the new name so a name cannot trigger the rerun.
+    private static func isPermissionError(_ result: ProcessResult, name: String) -> Bool {
+        let text = result.stderr.replacingOccurrences(of: name, with: "", options: .caseInsensitive).lowercased()
         return text.contains("permission denied") || text.contains("not permitted")
     }
 
