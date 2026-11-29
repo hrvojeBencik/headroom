@@ -7,15 +7,19 @@ public struct FolderMeasurement: Sendable, Equatable {
     /// Regular files only; folders and links are not counted.
     public let fileCount: Int
     public let linkCount: Int
+    /// Folders inside the root, not counting the root itself or links to folders.
+    public let directoryCount: Int
     /// Newest modification among regular files; nil when there are none.
     public let newestModification: Date?
 
-    public init(allocatedBytes: Int64, logicalBytes: Int64, fileCount: Int, linkCount: Int, newestModification: Date?) {
+    public init(allocatedBytes: Int64, logicalBytes: Int64, fileCount: Int, linkCount: Int, newestModification: Date?,
+                directoryCount: Int = 0) {
         self.allocatedBytes = allocatedBytes
         self.logicalBytes = logicalBytes
         self.fileCount = fileCount
         self.linkCount = linkCount
         self.newestModification = newestModification
+        self.directoryCount = directoryCount
     }
 }
 
@@ -25,7 +29,7 @@ public enum MeasureError: Error, Equatable { case unreadable(String), missing(St
 public struct SizeCalculator: Sendable {
     private static let checkInterval = 500
     private static let keys: [URLResourceKey] = [
-        .totalFileAllocatedSizeKey, .fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey, .contentModificationDateKey,
+        .totalFileAllocatedSizeKey, .fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey, .contentModificationDateKey,
     ]
 
     private let onEntriesVisited: (@Sendable (Int) -> Void)?
@@ -88,6 +92,7 @@ public struct SizeCalculator: Sendable {
         var logical: Int64 = 0
         var files = 0
         var links = 0
+        var directories = 0
         var newest: Date?
 
         mutating func add(_ values: URLResourceValues) {
@@ -98,11 +103,14 @@ public struct SizeCalculator: Sendable {
                 logical += Int64(values.fileSize ?? 0)
                 allocated += Int64(values.totalFileAllocatedSize ?? 0)
                 if let date = values.contentModificationDate, newest.map({ date > $0 }) ?? true { newest = date }
+            } else if values.isDirectory == true {
+                directories += 1
             }
         }
 
         var measurement: FolderMeasurement {
-            FolderMeasurement(allocatedBytes: allocated, logicalBytes: logical, fileCount: files, linkCount: links, newestModification: newest)
+            FolderMeasurement(allocatedBytes: allocated, logicalBytes: logical, fileCount: files, linkCount: links, newestModification: newest,
+                              directoryCount: directories)
         }
     }
 }

@@ -1,31 +1,43 @@
 import Foundation
 
-/// A count that differs between a folder and its copy. `field` is "files", "links" or "bytes".
+/// Every count that differs between a folder and its copy.
 public struct VerificationMismatch: Error, Equatable {
-    public let field: String
-    public let source: Int64
-    public let copy: Int64
+    public struct Difference: Sendable, Equatable {
+        /// "files", "links", "directories", "bytes" or "modified" (newest file modification, whole seconds since
+        /// 1970; 0 when there are no files).
+        public let field: String
+        public let source: Int64
+        public let copy: Int64
 
-    public init(field: String, source: Int64, copy: Int64) {
-        self.field = field
-        self.source = source
-        self.copy = copy
+        public init(field: String, source: Int64, copy: Int64) {
+            self.field = field
+            self.source = source
+            self.copy = copy
+        }
     }
+
+    public let differences: [Difference]
+
+    public init(_ differences: [Difference]) { self.differences = differences }
+
+    public var fields: [String] { differences.map(\.field) }
 }
 
 public enum FolderVerifier {
-    /// Throws `VerificationMismatch` for the first of file count, link count and logical bytes that differs.
+    /// Compares file, link and folder counts, logical bytes and the newest file modification (to the whole second,
+    /// which every drive format keeps), and throws `VerificationMismatch` listing all that differ.
     public static func verify(source: URL, copy: URL) async throws {
         let sizes = SizeCalculator()
         let a = try await sizes.measure(source)
         let b = try await sizes.measure(copy)
-        let fields: [(String, Int64, Int64)] = [
-            ("files", Int64(a.fileCount), Int64(b.fileCount)),
-            ("links", Int64(a.linkCount), Int64(b.linkCount)),
-            ("bytes", a.logicalBytes, b.logicalBytes),
-        ]
-        for (field, s, c) in fields where s != c {
-            throw VerificationMismatch(field: field, source: s, copy: c)
-        }
+        let seconds = { (m: FolderMeasurement) in m.newestModification.map { Int64($0.timeIntervalSince1970.rounded(.down)) } ?? 0 }
+        let differences = [
+            VerificationMismatch.Difference(field: "files", source: Int64(a.fileCount), copy: Int64(b.fileCount)),
+            .init(field: "links", source: Int64(a.linkCount), copy: Int64(b.linkCount)),
+            .init(field: "directories", source: Int64(a.directoryCount), copy: Int64(b.directoryCount)),
+            .init(field: "bytes", source: a.logicalBytes, copy: b.logicalBytes),
+            .init(field: "modified", source: seconds(a), copy: seconds(b)),
+        ].filter { $0.source != $0.copy }
+        if !differences.isEmpty { throw VerificationMismatch(differences) }
     }
 }

@@ -56,6 +56,17 @@ private func drive(_ uuid: String, mount: URL?) -> Drive {
     try await journal.clear()
 }
 
+@Test func journalEntryDefaultsForOlderFiles() throws {
+    let old = #"{"operation":"restore","relocationId":"7A8B7C6D-1111-2222-3333-444455556666","phase":"copying","source":"/h/Projects","destination":"/V/T7/Projects","driveVolumeUUID":"U1","backup":"/h/Projects.headroom-restore"}"#
+    let e = try JSONDecoder().decode(JournalEntry.self, from: Data(old.utf8))
+    #expect(e.createdPath == "/h/Projects.headroom-restore" && e.preservedPath == "/V/T7/Projects")
+    let relocate = JournalEntry(operation: .relocate, relocationId: UUID(), phase: .copying, source: "/h/P", destination: "/V/P",
+                                driveVolumeUUID: "U1", backup: "/h/.P.headroom-backup")
+    #expect(relocate.createdPath == "/V/P" && relocate.preservedPath == "/h/P")
+    let decoded = try JSONDecoder().decode(JournalEntry.self, from: JSONEncoder().encode(relocate))
+    #expect(decoded == relocate)
+}
+
 @Test func markerWritten() throws {
     let t = TempHome(); defer { t.remove() }
     let mine = reloc(), other = reloc(drive: "U2")

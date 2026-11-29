@@ -87,6 +87,21 @@ private func collect(_ stream: AsyncThrowingStream<RelocationProgress, Error>) a
     return events
 }
 
+private func mismatch(_ body: () async throws -> Void) async -> VerificationMismatch? {
+    do { try await body() } catch let m as VerificationMismatch { return m } catch {}
+    return nil
+}
+
+/// A rename that fails for one source path and renames for real otherwise.
+private func failingRename(from blocked: @escaping @Sendable () -> URL?) -> @Sendable (URL, URL) throws -> Void {
+    { from, to in
+        if let b = blocked(), plainPath(from) == plainPath(b) { throw RenameFailed() }
+        try Relocator.renameExclusive(from, to)
+    }
+}
+
+private struct RenameFailed: Error {}
+
 private struct Fixture {
     let home = TempHome()
     let driveRoot = TempHome()
@@ -98,19 +113,16 @@ private struct Fixture {
     let relocator: Relocator
 
     init(copier: FakeCopier = FakeCopier(), apps: FakeApps = FakeApps(), space: FakeSpace = FakeSpace(),
-         runner: FakeRunner = FakeRunner(), makeLink: (@Sendable (URL, URL) throws -> Void)? = nil) {
+         runner: FakeRunner = FakeRunner(), makeLink: (@Sendable (URL, URL) throws -> Void)? = nil,
+         rename: (@Sendable (URL, URL) throws -> Void)? = nil) {
         store = RelocationStore(fileURL: support.root.appending(path: "relocations.json"))
         journal = RelocationJournal(fileURL: support.root.appending(path: "journal.json"))
         self.runner = runner
         self.copier = copier
         let paths = HomePaths(home: home.root)
-        if let makeLink {
-            relocator = Relocator(paths: paths, store: store, journal: journal, copier: copier, apps: apps, runner: runner,
-                                  space: space, sizes: SizeCalculator(), makeLink: makeLink)
-        } else {
-            relocator = Relocator(paths: paths, store: store, journal: journal, copier: copier, apps: apps, runner: runner,
-                                  space: space, sizes: SizeCalculator())
-        }
+        relocator = Relocator(paths: paths, store: store, journal: journal, copier: copier, apps: apps, runner: runner,
+                              space: space, sizes: SizeCalculator(), makeLink: makeLink ?? Relocator.createLink,
+                              rename: rename ?? Relocator.renameExclusive)
     }
 
     func drive(format: DriveFormat = .apfs, mounted: Bool = true) -> Drive {
@@ -308,9 +320,9 @@ private struct Fixture {
     let f = Fixture(copier: copier); defer { f.remove() }
     f.makeProjects()
 
-    await #expect(throws: VerificationMismatch(field: "files", source: 2, copy: 1)) {
-        try await collect(await f.relocator.relocate(target: target("projects"), source: f.projects, drive: f.drive()))
-    }
+    let m = await mismatch { _ = try await collect(await f.relocator.relocate(target: target("projects"), source: f.projects, drive: f.drive())) }
+    #expect(m?.differences.first == .init(field: "files", source: 2, copy: 1))
+    #expect(m?.fields.contains("bytes") == true)
     #expect(kind(f.projects) == .folder)
     #expect(kind(f.projects.appending(path: "app/main.swift")) == .file)
     #expect(kind(f.projects.appending(path: "My App č/README.md")) == .file)
@@ -500,9 +512,8 @@ private struct Fixture {
     try await f.relocator.deleteBackup(record.id)
     damage.value = true
 
-    await #expect(throws: VerificationMismatch(field: "files", source: 2, copy: 1)) {
-        try await collect(await f.relocator.restore(record.id, drive: f.drive()))
-    }
+    let m = await mismatch { _ = try await collect(await f.relocator.restore(record.id, drive: f.drive())) }
+    #expect(m?.differences.first == .init(field: "files", source: 2, copy: 1))
     #expect(kind(f.projects) == .link)
     #expect(kind(f.driveProjects.appending(path: "app/main.swift")) == .file)
     #expect(kind(f.home.root.appending(path: "Projects.headroom-restore")) == .missing)
@@ -565,4 +576,278 @@ private final class LockedFlag: @unchecked Sendable {
         get { lock.withLock { stored } }
         set { lock.withLock { stored = newValue } }
     }
+}
+
+// MARK: Fix round 1 (Rulings 15, 16)
+
+/// Clears `uchg` on everything under `roots`, so TempHome cleanup can remove it.
+private func unlock(_ roots: [URL]) {
+    for root in roots {
+        let all = [root] + ((FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects as? [URL]) ?? [])
+        for url in all { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: url.path(percentEncoded: false)) }
+    }
+}
+
+private func lock(_ url: URL) throws {
+    try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: url.path(percentEncoded: false))
+}
+
+private func journalPhase(_ file: URL) -> JournalPhase? {
+    (try? JSONFileStore<JournalEntry>(fileURL: file).load())??.phase
+}
+
+@Test func partialDeleteBackupThenUndoKeepsDriveCopy() async throws {
+    let f = Fixture(); defer { f.remove() }
+    defer { unlock([f.home.root]) }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    try lock(f.backup.appending(path: "app/main.swift"))
+
+    let tombstone = f.home.root.appending(path: ".Projects.headroom-deleting")
+    let outcome = try await f.relocator.deleteBackup(record.id)
+
+    #expect(outcome == .leftover(path: plainPath(tombstone)))
+    #expect(kind(f.backup) == .missing)  // never a partial backup the record points to
+    #expect(kind(tombstone.appending(path: "app/main.swift")) == .file)
+    let stored = try await f.store.all()
+    #expect(stored.first?.state == .active && stored.first?.backupPath == nil)
+    await #expect(throws: RelocatorError.wrongState(.active)) { try await f.relocator.undo(record.id, drive: f.drive()) }
+    #expect(kind(f.projects) == .link)
+    #expect(kind(f.driveProjects.appending(path: "app/main.swift")) == .file)
+    #expect(kind(f.driveProjects.appending(path: "My App č/README.md")) == .file)
+}
+
+@Test func undoRefusedWhenFileAddedThroughLink() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    f.home.file("Projects/app/new.swift", bytes: 10)  // written onto the drive through the link
+
+    await #expect(throws: RelocatorError.driveCopyChanged) { try await f.relocator.undo(record.id, drive: f.drive()) }
+    #expect(kind(f.projects) == .link)
+    #expect(kind(f.driveProjects.appending(path: "app/new.swift")) == .file)
+    #expect(kind(f.backup.appending(path: "app/main.swift")) == .file)
+    #expect(try await f.store.all().count == 1)
+}
+
+@Test func undoRefusedWhenFileEditedThroughLink() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    // Same name and size, newer content: only the modification time tells.
+    f.home.file("Projects/app/main.swift", bytes: 1_000, modified: Date().addingTimeInterval(120))
+
+    await #expect(throws: RelocatorError.driveCopyChanged) { try await f.relocator.undo(record.id, drive: f.drive()) }
+    #expect(kind(f.projects) == .link)
+    #expect(kind(f.driveProjects.appending(path: "app/main.swift")) == .file)
+    #expect(try await f.store.all().count == 1)
+}
+
+@Test func undoCompletesAfterCrashBetweenUnlinkAndRename() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    #expect(unlink(f.projects.path(percentEncoded: false)) == 0)  // the first Undo stopped here
+
+    try await f.relocator.undo(record.id, drive: f.drive())
+
+    #expect(kind(f.projects) == .folder)
+    #expect(kind(f.projects.appending(path: "app/main.swift")) == .file)
+    #expect(kind(f.backup) == .missing)
+    #expect(kind(f.driveProjects) == .missing)
+    #expect(try await f.store.all().isEmpty)
+}
+
+@Test func journalPhaseIsWrittenBeforeEachStep() async throws {
+    let journalFile = LockedURL()
+    let seen = LockedPhases()
+    let copier = FakeCopier { _, _ in seen.append(journalPhase(journalFile.value!)) }
+    let f = Fixture(copier: copier, makeLink: { link, target in
+        seen.append(journalPhase(journalFile.value!))
+        try Relocator.createLink(link, target)
+    }, rename: { from, to in
+        seen.append(journalPhase(journalFile.value!))
+        try Relocator.renameExclusive(from, to)
+    })
+    defer { f.remove() }
+    journalFile.value = f.support.root.appending(path: "journal.json")
+    f.makeProjects()
+
+    _ = try await f.relocateProjects()
+
+    #expect(seen.value == [.copying, .sourceMoved, .linked])
+}
+
+@Test func rollbackKeepsJournalWhenCopyCannotBeRemoved() async throws {
+    let copier = FakeCopier { _, dest in try lock(dest.appending(path: "app/main.swift")) }
+    let f = Fixture(copier: copier, makeLink: { _, _ in throw LinkFailed() }); defer { f.remove() }
+    defer { unlock([f.driveRoot.root]) }
+    f.makeProjects()
+
+    await #expect(throws: LinkFailed.self) {
+        try await collect(await f.relocator.relocate(target: target("projects"), source: f.projects, drive: f.drive()))
+    }
+    #expect(kind(f.projects) == .folder)
+    #expect(kind(f.projects.appending(path: "app/main.swift")) == .file)
+    #expect(kind(f.backup) == .missing)
+    #expect(try await f.store.all().isEmpty)
+    #expect(try await f.journal.current() != nil)  // recovery still knows about the leftover copy
+}
+
+@Test func failedDiscardBeforeRenameKeepsJournal() async throws {
+    let copier = FakeCopier { _, dest in
+        try lock(dest.appending(path: "app/main.swift"))
+        try FileManager.default.removeItem(at: dest.appending(path: "My App č/README.md"))
+    }
+    let f = Fixture(copier: copier); defer { f.remove() }
+    defer { unlock([f.driveRoot.root]) }
+    f.makeProjects()
+
+    let m = await mismatch { _ = try await collect(await f.relocator.relocate(target: target("projects"), source: f.projects, drive: f.drive())) }
+    #expect(m?.differences.first == .init(field: "files", source: 2, copy: 1))
+    #expect(kind(f.projects) == .folder)
+    #expect(kind(f.projects.appending(path: "My App č/README.md")) == .file)
+    #expect(kind(f.backup) == .missing)
+    #expect(kind(f.driveProjects.appending(path: "app/main.swift")) == .file)  // the locked leftover
+    #expect(try await f.journal.current()?.createdPath == plainPath(f.driveProjects))
+}
+
+@Test func simctlFailureCountsAsBooted() async throws {
+    let runner = FakeRunner(["/usr/bin/xcrun": ProcessResult(exitCode: 72, stdout: "", stderr: "unable to find utility")])
+    let f = Fixture(runner: runner); defer { f.remove() }
+    f.home.file("Library/Developer/CoreSimulator/Devices/x", bytes: 10)
+    let failures = await f.relocator.preconditionFailures(target: target("simulator.devices"),
+                                                          source: f.home.root.appending(path: "Library/Developer/CoreSimulator/Devices"),
+                                                          drive: f.drive())
+    #expect(failures == [.simulatorsBooted])
+}
+
+@Test func driveGoneDuringRestoreCopy() async throws {
+    let unplug = LockedURL()
+    let copier = FakeCopier { _, _ in
+        if let root = unplug.value { try FileManager.default.removeItem(at: root); throw Unplugged() }
+    }
+    let f = Fixture(copier: copier); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    try await f.relocator.deleteBackup(record.id)
+    unplug.value = f.driveRoot.root
+
+    await #expect(throws: Unplugged.self) { try await collect(await f.relocator.restore(record.id, drive: f.drive())) }
+    #expect(kind(f.projects) == .link)
+    #expect(kind(f.home.root.appending(path: "Projects.headroom-restore")) == .missing)
+    #expect(try await f.store.all().first?.state == .active)
+    #expect(try await f.journal.current() == nil)
+}
+
+private final class LockedPhases: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [JournalPhase?] = []
+    var value: [JournalPhase?] { lock.withLock { stored } }
+    func append(_ p: JournalPhase?) { lock.withLock { stored.append(p) } }
+}
+
+@Test func undoRefusedWhenBackupIncomplete() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    try FileManager.default.removeItem(at: f.backup.appending(path: "app/main.swift"))  // a gutted backup
+
+    await #expect(throws: RelocatorError.driveCopyChanged) { try await f.relocator.undo(record.id, drive: f.drive()) }
+    #expect(kind(f.projects) == .link)
+    #expect(kind(f.driveProjects.appending(path: "app/main.swift")) == .file)
+    #expect(try await f.store.all().count == 1)
+}
+
+@Test func journalRecordsCreatedAndPreservedPaths() async throws {
+    let journalFile = LockedURL()
+    let entries = LockedEntries()
+    let copier = FakeCopier { _, _ in entries.append(try JSONFileStore<JournalEntry>(fileURL: journalFile.value!).load()) }
+    let f = Fixture(copier: copier); defer { f.remove() }
+    journalFile.value = f.support.root.appending(path: "journal.json")
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    try await f.relocator.deleteBackup(record.id)
+    _ = try await collect(await f.relocator.restore(record.id, drive: f.drive()))
+
+    let relocate = try #require(entries.value.first ?? nil), restore = try #require(entries.value.last ?? nil)
+    #expect(relocate.operation == .relocate)
+    #expect(relocate.createdPath == plainPath(f.driveProjects) && relocate.preservedPath == plainPath(f.projects))
+    #expect(restore.operation == .restore)
+    #expect(restore.createdPath == plainPath(f.projects) + ".headroom-restore" && restore.preservedPath == plainPath(f.driveProjects))
+}
+
+@Test func rollbackRenameBackFailureKeepsJournalAndRelinks() async throws {
+    let blocked = LockedURL()
+    let links = LockedCount()
+    let f = Fixture(makeLink: { link, target in
+        links.increment()
+        if links.value == 1 { throw LinkFailed() }  // the relocation's link fails; the rollback's relink works
+        try Relocator.createLink(link, target)
+    }, rename: failingRename { blocked.value })
+    defer { f.remove() }
+    blocked.value = f.backup  // renaming the backup back fails
+    f.makeProjects()
+
+    await #expect(throws: LinkFailed.self) {
+        try await collect(await f.relocator.relocate(target: target("projects"), source: f.projects, drive: f.drive()))
+    }
+    #expect(kind(f.projects) == .link)
+    #expect(kind(f.projects.appending(path: "app/main.swift")) == .file)  // reachable on the verified drive copy
+    #expect(kind(f.backup.appending(path: "app/main.swift")) == .file)
+    #expect(kind(f.driveProjects.appending(path: "app/main.swift")) == .file)
+    let entry = try await f.journal.current()
+    #expect(entry?.phase == .linked)
+    #expect(entry?.backup == plainPath(f.backup))
+}
+
+@Test func undoRenameFailureRelinks() async throws {
+    let blocked = LockedURL()
+    let f = Fixture(rename: failingRename { blocked.value }); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    blocked.value = f.backup
+
+    await #expect(throws: RenameFailed.self) { try await f.relocator.undo(record.id, drive: f.drive()) }
+    #expect(kind(f.projects) == .link)
+    #expect(kind(f.projects.appending(path: "app/main.swift")) == .file)
+    #expect(kind(f.backup.appending(path: "app/main.swift")) == .file)
+    #expect(kind(f.driveProjects.appending(path: "app/main.swift")) == .file)
+    #expect(try await f.store.all().first?.state == .awaitingConfirmation)
+
+    blocked.value = nil  // and a retry now completes
+    try await f.relocator.undo(record.id, drive: f.drive())
+    #expect(kind(f.projects) == .folder)
+    #expect(try await f.store.all().isEmpty)
+}
+
+@Test func restoreRenameFailureRelinks() async throws {
+    let blocked = LockedURL()
+    let f = Fixture(rename: failingRename { blocked.value }); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    try await f.relocator.deleteBackup(record.id)
+    blocked.value = f.home.root.appending(path: "Projects.headroom-restore")
+
+    await #expect(throws: RenameFailed.self) { try await collect(await f.relocator.restore(record.id, drive: f.drive())) }
+    #expect(kind(f.projects) == .link)
+    #expect(kind(f.projects.appending(path: "app/main.swift")) == .file)
+    #expect(kind(f.home.root.appending(path: "Projects.headroom-restore")) == .missing)
+    #expect(kind(f.driveProjects.appending(path: "app/main.swift")) == .file)
+    #expect(try await f.store.all().first?.state == .active)
+    #expect(try await f.journal.current() == nil)
+}
+
+private final class LockedEntries: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [JournalEntry?] = []
+    var value: [JournalEntry?] { lock.withLock { stored } }
+    func append(_ e: JournalEntry?) { lock.withLock { stored.append(e) } }
+}
+
+private final class LockedCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored = 0
+    var value: Int { lock.withLock { stored } }
+    func increment() { lock.withLock { stored += 1 } }
 }

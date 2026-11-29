@@ -40,6 +40,17 @@ import Testing
         #expect(m.newestModification == newer)
     }
 
+    @Test func countsFoldersInsideRoot() async throws {
+        let home = TempHome(); defer { home.remove() }
+        home.file("d/sub/deep/x.bin", bytes: 10)
+        home.dir("d/empty")
+        home.dir("d/.hidden")
+        home.link("d/dirlink", to: home.dir("outside"))
+        let m = try await SizeCalculator().measure(home.root.appending(path: "d"))
+        #expect(m.directoryCount == 4)  // sub, sub/deep, empty, .hidden; not the root, not the link
+        #expect(m.linkCount == 1)
+    }
+
     @Test func emptyFolderHasNoModification() async throws {
         let home = TempHome(); defer { home.remove() }
         let m = try await SizeCalculator().measure(home.dir("empty"))
