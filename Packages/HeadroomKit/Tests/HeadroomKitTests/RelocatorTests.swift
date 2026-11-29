@@ -147,6 +147,12 @@ private struct Fixture {
         return r
     }
 
+    /// Another relocator on the same home, store and journal, seeing different running apps and processes.
+    func relocator(apps: FakeApps = FakeApps(), runner: FakeRunner = FakeRunner()) -> Relocator {
+        Relocator(paths: HomePaths(home: home.root), store: store, journal: journal, copier: copier, apps: apps, runner: runner,
+                  space: FakeSpace(), sizes: SizeCalculator())
+    }
+
     func remove() { home.remove(); driveRoot.remove(); support.remove() }
 }
 
@@ -893,4 +899,79 @@ private final class LockedCount: @unchecked Sendable {
     #expect(kind(f.projects.appending(path: "app/main.swift")) == .file)
     #expect(kind(f.driveProjects.appending(path: "app/only-on-drive.swift")) == .file)
     #expect(try await f.store.all().count == 1)
+}
+
+// MARK: Fix round 2 (Ruling 18, tombstone safety)
+
+@Test func undoRefusedWhileQuitFirstAppRuns() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    let busy = f.relocator(apps: FakeApps(runningNow: [xcode]))
+
+    await #expect(throws: RelocationFailure.appsRunning([xcode])) { try await busy.undo(record.id, drive: f.drive()) }
+    #expect(kind(f.projects) == .link)
+    #expect(kind(f.backup.appending(path: "app/main.swift")) == .file)
+    #expect(kind(f.driveProjects.appending(path: "app/main.swift")) == .file)
+    #expect(try await f.store.all().count == 1)
+}
+
+@Test func undoRefusedWhileGradleDaemonsRunOrSimulatorsBoot() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.home.file(".gradle/caches/a", bytes: 10)
+    f.home.file("Library/Developer/CoreSimulator/Devices/d/x", bytes: 10)
+    let gradleSource = f.home.root.appending(path: ".gradle")
+    let simSource = f.home.root.appending(path: "Library/Developer/CoreSimulator/Devices")
+    let gradle = try await collect(await f.relocator.relocate(target: target("gradle"), source: gradleSource, drive: f.drive()))
+    let sims = try await collect(await f.relocator.relocate(target: target("simulator.devices"), source: simSource, drive: f.drive()))
+    guard case .finished(let g) = gradle.last, case .finished(let s) = sims.last else { Issue.record("no finished event"); return }
+
+    let daemons = f.relocator(runner: FakeRunner(["/usr/bin/pgrep": ProcessResult(exitCode: 0, stdout: "1\n", stderr: "")]))
+    await #expect(throws: RelocationFailure.gradleDaemonsRunning) { try await daemons.undo(g.id, drive: f.drive()) }
+    let booted = f.relocator(runner: FakeRunner(["/usr/bin/xcrun": ProcessResult(exitCode: 0, stdout: #"{"devices":{"r":[{}]}}"#, stderr: "")]))
+    await #expect(throws: RelocationFailure.simulatorsBooted) { try await booted.undo(s.id, drive: f.drive()) }
+
+    #expect(kind(gradleSource) == .link && kind(simSource) == .link)
+    #expect(try await f.store.all().count == 2)
+}
+
+@Test func deleteBackupRefusesForeignTombstone() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    let tombstone = f.home.root.appending(path: ".Projects.headroom-deleting")
+    f.home.file(".Projects.headroom-deleting/foreign.txt", bytes: 10)
+
+    await #expect(throws: RelocatorError.tombstoneExists(plainPath(tombstone))) { try await f.relocator.deleteBackup(record.id) }
+    #expect(kind(tombstone.appending(path: "foreign.txt")) == .file)
+    #expect(kind(f.backup.appending(path: "app/main.swift")) == .file)
+    #expect(try await f.store.all().first?.state == .awaitingConfirmation)
+}
+
+@Test func deleteBackupRetryAfterCrashBeforeUpsert() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    let tombstone = f.home.root.appending(path: ".Projects.headroom-deleting")
+    try FileManager.default.moveItem(at: f.backup, to: tombstone)  // the first Delete backup stopped here
+
+    #expect(try await f.relocator.deleteBackup(record.id) == .done)
+    #expect(kind(tombstone) == .missing)
+    let stored = try await f.store.all()
+    #expect(stored.first?.state == .active && stored.first?.backupPath == nil)
+}
+
+@Test func deleteBackupRetryRemovesLeftoverTombstone() async throws {
+    let f = Fixture(); defer { f.remove() }
+    defer { unlock([f.home.root]) }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    let tombstone = f.home.root.appending(path: ".Projects.headroom-deleting")
+    try lock(f.backup.appending(path: "app/main.swift"))
+    #expect(try await f.relocator.deleteBackup(record.id) == .leftover(path: plainPath(tombstone)))
+
+    unlock([tombstone])
+    #expect(try await f.relocator.deleteBackup(record.id) == .done)
+    #expect(kind(tombstone) == .missing)
+    #expect(try await f.store.all().first?.state == .active)
 }

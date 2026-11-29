@@ -24,6 +24,9 @@ public enum RelocatorError: Error, Equatable {
     case stillRelocated
     /// The drive copy no longer matches the backup, so files were changed through the link. Undo would lose them.
     case driveCopyChanged
+    /// Something is already at the `.headroom-deleting` path that Delete backup renames the backup to. It may not be
+    /// Headroom's, so it is left alone.
+    case tombstoneExists(String)
     case commandFailed(exitCode: Int32, stderr: String)
 }
 
@@ -120,13 +123,20 @@ public actor Relocator {
             }
         }
 
-        let running = apps.running(among: target.quitFirst)
-        if !running.isEmpty { e.failures.append(.appsRunning(running)) }
-        if target.extraPrecondition == .gradleDaemonsStopped, await gradleDaemonsRunning() { e.failures.append(.gradleDaemonsRunning) }
-        if target.extraPrecondition == .simulatorsShutDown, await simulatorsBooted() { e.failures.append(.simulatorsBooted) }
+        e.failures += await toolsInUse(target)
         if drive.format.rating == .notSuitable { e.failures.append(.driveNotSuitable) }
         if mount == nil { e.failures.append(.driveNotConnected) }
         return e
+    }
+
+    /// The target's quit-first apps that are running, its Gradle daemons and its booted simulators, in that order.
+    private func toolsInUse(_ target: RelocationTarget) async -> [RelocationFailure] {
+        var failures: [RelocationFailure] = []
+        let running = apps.running(among: target.quitFirst)
+        if !running.isEmpty { failures.append(.appsRunning(running)) }
+        if target.extraPrecondition == .gradleDaemonsStopped, await gradleDaemonsRunning() { failures.append(.gradleDaemonsRunning) }
+        if target.extraPrecondition == .simulatorsShutDown, await simulatorsBooted() { failures.append(.simulatorsBooted) }
+        return failures
     }
 
     /// A source must sit strictly inside home and must not be home or a protected folder. A guard without drive zones
@@ -238,7 +248,7 @@ public actor Relocator {
             try pathGuard.check(source, for: .rename, within: nil)
             try rename(backup, source)
         } catch {
-            Self.log.error("Relocation rollback could not rename the backup back: \(String(describing: error), privacy: .public)")
+            Self.log.error("Relocation rollback could not rename the backup back: \(String(describing: error), privacy: .private)")
             relink(source, to: dest, guard: pathGuard)
             return
         }
@@ -255,7 +265,7 @@ public actor Relocator {
         do {
             try Files.removeIfPresent(created, guard: pathGuard)
         } catch {
-            Self.log.error("Could not remove \(created.path(percentEncoded: false), privacy: .public): \(String(describing: error), privacy: .public)")
+            Self.log.error("Could not remove \(created.path(percentEncoded: false), privacy: .private): \(String(describing: error), privacy: .private)")
             return
         }
         try? await journal.clear()
@@ -275,22 +285,30 @@ public actor Relocator {
     /// The backup is first renamed to `<parent>/.<name>.headroom-deleting` and the record made active, and only then is
     /// that folder removed. A deletion that stops part-way therefore never leaves a partial "backup" that the record
     /// points to and that Undo would bring back; what remains is reported as `leftover`.
+    ///
+    /// Retrying is safe. With the backup gone and the tombstone present (stopped before or after the record was made
+    /// active) the tombstone is Headroom's and is removed. While the backup still exists, an existing tombstone may not
+    /// be Headroom's and is refused with `tombstoneExists`.
     @discardableResult
     public func deleteBackup(_ id: UUID) async throws -> DeleteBackupOutcome {
         var record = try await find(id)
-        guard record.state == .awaitingConfirmation else { throw RelocatorError.wrongState(record.state) }
         let source = Files.plain(URL(filePath: record.sourcePath))
+        let tombstone = Files.tombstoneURL(for: source)
+        let pathGuard = PathGuard(home: paths.home, driveZones: [])
+
+        // An earlier Delete backup made the record active but could not remove everything: finish removing it.
+        if record.state == .active && record.backupPath == nil && Files.kind(tombstone) != .missing {
+            return removeTombstone(tombstone, guard: pathGuard)
+        }
+        guard record.state == .awaitingConfirmation else { throw RelocatorError.wrongState(record.state) }
         let backup = try backupOf(record, source: source)
         // The backup is the last internal copy: delete it only while the link leads to the drive copy.
         guard Files.kind(source) == .link else { throw RelocatorError.sourceNotLink }
         guard Files.kind(source, followingLinks: true) == .directory else { throw RelocatorError.destinationMissing }
 
-        let pathGuard = PathGuard(home: paths.home, driveZones: [])
-        let tombstone = Files.tombstoneURL(for: source)
         let moved = Files.kind(backup) != .missing
         if moved {
-            // A tombstone left by an earlier Delete backup is no one's backup.
-            try Files.removeIfPresent(tombstone, guard: pathGuard)
+            guard Files.kind(tombstone) == .missing else { throw RelocatorError.tombstoneExists(tombstone.path(percentEncoded: false)) }
             try pathGuard.check(backup, for: .rename, within: nil)
             try pathGuard.check(tombstone, for: .rename, within: nil)
             try rename(backup, tombstone)
@@ -307,13 +325,17 @@ public actor Relocator {
             }
             throw error
         }
-        guard moved else { return .done }
+        // Without a move here, a tombstone present now was left by an earlier attempt at this deletion.
+        return Files.kind(tombstone) == .missing ? .done : removeTombstone(tombstone, guard: pathGuard)
+    }
+
+    private func removeTombstone(_ tombstone: URL, guard pathGuard: PathGuard) -> DeleteBackupOutcome {
         do {
             try Files.removeIfPresent(tombstone, guard: pathGuard)
             return .done
         } catch {
             let path = tombstone.path(percentEncoded: false)
-            Self.log.error("Delete backup left \(path, privacy: .public): \(String(describing: error), privacy: .public)")
+            Self.log.error("Delete backup left \(path, privacy: .private): \(String(describing: error), privacy: .private)")
             return .leftover(path: path)
         }
     }
@@ -329,6 +351,11 @@ public actor Relocator {
         guard record.state == .awaitingConfirmation else { throw RelocatorError.wrongState(record.state) }
         guard record.driveVolumeUUID == drive.volumeUUID, let mount = connectedMount(drive) else {
             throw RelocationFailure.driveNotConnected
+        }
+        // A tool writing through the link while Undo runs would lose those writes, so the same tools must be stopped.
+        if let target = RelocationTarget.all.first(where: { $0.id == record.targetId }),
+           let busy = await toolsInUse(target).first {
+            throw busy
         }
         let source = Files.plain(URL(filePath: record.sourcePath))
         let backup = try backupOf(record, source: source)
