@@ -18,6 +18,9 @@ struct OverviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 diskBox
+                ForEach(model.drives) { drive in
+                    DriveCard(drive: drive)
+                }
                 if model.settings.lastScanAt != nil {
                     lastScanBox
                 } else {

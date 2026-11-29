@@ -63,4 +63,25 @@ import Foundation
         #expect(DiskutilParsing.blockingProcess(fromEjectError: "dissented by PID 5 (/usr/bin/mdworker)") == "mdworker")
         #expect(DiskutilParsing.blockingProcess(fromEjectError: "Volume busy") == nil)
     }
+
+    @Test func volumeNamesFromListPlist() throws {
+        let data = try plist(["AllDisksAndPartitions": [
+            ["DeviceIdentifier": "disk4", "Partitions": [
+                ["DeviceIdentifier": "disk4s1", "VolumeName": "EFI"],
+                ["DeviceIdentifier": "disk4s2", "Content": "Apple_APFS"],
+                ["DeviceIdentifier": "disk4s3", "VolumeName": ""],
+            ]],
+            ["DeviceIdentifier": "disk5", "APFSVolumes": [
+                ["DeviceIdentifier": "disk5s1", "VolumeName": "T7 1"],
+                ["DeviceIdentifier": "disk5s2", "VolumeName": ""],
+                ["DeviceIdentifier": "disk5s3", "VolumeName": "Data"],
+            ]],
+        ]])
+        #expect(DiskutilParsing.volumeNames(fromListPlist: data) == ["EFI", "T7 1", "Data"])
+    }
+
+    @Test func volumeNamesGarbageGivesEmpty() throws {
+        #expect(DiskutilParsing.volumeNames(fromListPlist: Data("nope".utf8)).isEmpty)
+        #expect(DiskutilParsing.volumeNames(fromListPlist: try plist(["Other": 1])).isEmpty)
+    }
 }

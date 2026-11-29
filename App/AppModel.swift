@@ -78,11 +78,14 @@ final class AppModel {
     var history: [CleanRun] = []
     /// The run History should show selected, set by the summary's "View in History".
     var selectedHistoryRunID: CleanRun.ID?
+    /// Mounted external drives, refreshed on every mount, unmount and rename.
+    var drives: [Drive] = []
 
     @ObservationIgnored private var services: AppServices
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var cleanTask: Task<Void, Never>?
     @ObservationIgnored private var timerTask: Task<Void, Never>?
+    @ObservationIgnored private var driveTask: Task<Void, Never>?
     @ObservationIgnored private var heldIDs: [Finding.ID] = []
     @ObservationIgnored private var didBootstrap = false
     @ObservationIgnored private var didStart = false
@@ -103,6 +106,7 @@ final class AppModel {
         bootstrapTask = Task { [weak self] in
             await self?.bootstrap()
             self?.startTimers()
+            self?.startDriveMonitoring()
         }
     }
 
@@ -351,6 +355,59 @@ final class AppModel {
         } catch {
             Log.app.error("History load failed: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    // MARK: Drives
+
+    /// Loads the drives once, then reloads them and the startup disk status on every drive event.
+    private func startDriveMonitoring() {
+        guard driveTask == nil else { return }
+        let monitor = services.driveMonitor
+        // The stream is created first so no event is lost while the initial load runs.
+        let events = monitor.events()
+        driveTask = Task { [weak self] in
+            await self?.reloadDrives()
+            for await _ in events {
+                if Task.isCancelled { return }
+                await self?.reloadDrives()
+                self?.refreshDiskStatus()
+            }
+        }
+    }
+
+    private func reloadDrives() async {
+        let current = await services.driveMonitor.currentDrives()
+        if drives != current { drives = current }
+    }
+
+    /// Volume names on the drive's physical disk, from `diskutil list -plist` (read-only). Nil when the
+    /// command failed.
+    func volumeNames(on drive: Drive) async -> [String]? {
+        await bootstrapTask?.value
+        guard drive.physicalDiskResolved,
+              let result = try? await services.runner.run(
+                "/usr/sbin/diskutil", ["list", "-plist", drive.physicalDiskBsdName], timeout: .seconds(30)),
+              result.exitCode == 0
+        else { return nil }
+        return DiskutilParsing.volumeNames(fromListPlist: Data(result.stdout.utf8))
+    }
+
+    /// Erases the drive's whole physical disk as APFS. `DriveMonitor` lists only external, non-startup volumes.
+    func erase(_ drive: Drive, newName: String) async throws {
+        await bootstrapTask?.value
+        // Task 23 sums the AppModel.relocations that live on this drive here; until then none exist.
+        let relocationCount = 0
+        try await services.driveEraser.erase(
+            drive, newName: newName, relocationCount: relocationCount, isInternal: false, isStartup: false)
+        await reloadDrives()
+        refreshDiskStatus()
+    }
+
+    func eject(_ drive: Drive) async throws(EjectError) {
+        await bootstrapTask?.value
+        try await services.driveEraser.eject(drive)
+        await reloadDrives()
+        refreshDiskStatus()
     }
 
     // MARK: Disk status

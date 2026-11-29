@@ -13,6 +13,9 @@ struct AppServices {
     let cleaner: Cleaner
     let trashEmptier: TrashEmptier
     let volumeSpace: any VolumeSpaceReading
+    let runner: any ProcessRunning
+    let driveMonitor: any DriveMonitoring
+    let driveEraser: DriveEraser
 
     /// Built with the fallback `PATH` merge, so the app can start before the login shell has been asked.
     static func live() -> AppServices {
@@ -49,7 +52,8 @@ struct AppServices {
             historyStore: HistoryStore(
                 fileURL: AppDirectories.applicationSupport(home: home).appending(path: "history.jsonl")),
             scanService: scanService, cleaner: cleaner, trashEmptier: TrashEmptier(runner: runner),
-            volumeSpace: space)
+            volumeSpace: space, runner: runner, driveMonitor: DriveMonitor(runner: runner),
+            driveEraser: DriveEraser(runner: runner))
     }
 
     private static func emptyCatalog() -> RuleCatalog {

@@ -49,3 +49,16 @@
 - [ ] Main window behind other apps: Open Headroom in the panel brings it to the front.
 - [ ] Close Settings and the main window: the Dock icon disappears.
 - [ ] While a clean is running, Quick Scan is disabled in the panel and in Overview.
+
+## Task 19
+
+Use a spare USB stick only, never your own SSD.
+
+- [ ] Format the stick as exFAT in Disk Utility. Drives shows it as ExFAT, rated Not suitable, with the message "Breaks file permissions and links that git, Xcode and Gradle need."
+- [ ] The stick also appears as a drive card in Overview and as a row in the menu bar panel, with its name and free space.
+- [ ] Erase as APFS… opens the sheet with the drive name, capacity, used space and every volume on the disk; the Erase button stays disabled until you type the drive name exactly (case-sensitive).
+- [ ] Erase an exFAT stick end-to-end (verifies diskutil info by volume UUID on real hardware). Afterwards Drives shows it as APFS, rated Ready, and the sheet shows "To encrypt this drive, right-click it in Finder and choose Encrypt."
+- [ ] Press Return in the erase sheet: it cancels. Esc cancels too.
+- [ ] Open an app that has a file open on the stick, then Eject: the alert reads "<drive> is in use by <app>. Quit it and try again."
+- [ ] With the main window closed, Eject from the menu bar works.
+- [ ] Unplug the stick: it leaves Drives, Overview and the panel within a few seconds. With no drives Drives shows "Connect an external drive".

@@ -11,6 +11,9 @@ struct MenuBarPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             diskSection
+            ForEach(model.drives) { drive in
+                DriveCard(drive: drive, compact: true)
+            }
             lastScanLine
                 .font(.callout)
                 .foregroundStyle(.secondary)
