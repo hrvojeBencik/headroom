@@ -40,9 +40,9 @@ private final class FakeRunner: ProcessRunning, @unchecked Sendable {
 private let volumeUUID = "21263988-E9A5-3CBA-9497-D36AC6A5ECF5"
 
 private func drive(physicalDisk: String = "disk4", name: String = "T7", resolved: Bool = true,
-                   uuid: String = volumeUUID) -> Drive {
+                   uuid: String = volumeUUID, format: DriveFormat = .exfat) -> Drive {
     Drive(volumeUUID: uuid, name: name, bsdName: "\(physicalDisk)s2", physicalDiskBsdName: physicalDisk,
-          physicalDiskResolved: resolved, format: .exfat, capacityBytes: 1_000_000_000_000,
+          physicalDiskResolved: resolved, format: format, capacityBytes: 1_000_000_000_000,
           freeBytes: 500_000_000_000, mountPath: URL(filePath: "/Volumes/\(name)"))
 }
 
@@ -84,29 +84,6 @@ private func erase(_ runner: FakeRunner, _ d: Drive = drive(), name: String = "T
     @Test func eraseArgumentsMatchSpec() {
         #expect(DriveEraser.eraseArguments(name: "T7", physicalDisk: "disk4") == ["eraseDisk", "APFS", "T7", "GPT", "disk4"])
         #expect(DriveEraser.eraseArguments(name: "My SSD 1", physicalDisk: "disk12") == ["eraseDisk", "APFS", "My SSD 1", "GPT", "disk12"])
-    }
-
-    @Test func adminScriptEscapesQuotes() {
-        let s = DriveEraser.adminScript(name: #"My "SSD" \ x"#, physicalDisk: "disk4")
-        #expect(s.contains(#"quoted form of "My \"SSD\" \\ x""#))
-        #expect(s.hasSuffix("with administrator privileges"))
-    }
-
-    @Test func adminScriptExactText() {
-        #expect(DriveEraser.adminScript(name: "T7", physicalDisk: "disk4") ==
-            #"do shell script "/usr/sbin/diskutil eraseDisk APFS " & quoted form of "T7" & " GPT disk4" with administrator privileges"#)
-    }
-
-    @Test func adminScriptEscapesBackslashBeforeQuote() {
-        // A name ending in a backslash must not escape the closing quote of the literal.
-        #expect(DriveEraser.adminScript(name: #"a\"#, physicalDisk: "disk4") ==
-            #"do shell script "/usr/sbin/diskutil eraseDisk APFS " & quoted form of "a\\" & " GPT disk4" with administrator privileges"#)
-        #expect(DriveEraser.adminScript(name: #"\""#, physicalDisk: "disk4").contains(#"quoted form of "\\\"" & "#))
-    }
-
-    @Test func adminScriptKeepsShellMetacharactersInsideTheNameLiteral() {
-        let s = DriveEraser.adminScript(name: "x'; rm -rf ~ #$(id)", physicalDisk: "disk4")
-        #expect(s == #"do shell script "/usr/sbin/diskutil eraseDisk APFS " & quoted form of "x'; rm -rf ~ #$(id)" & " GPT disk4" with administrator privileges"#)
     }
 
     // MARK: Refusals
@@ -181,6 +158,23 @@ private func erase(_ runner: FakeRunner, _ d: Drive = drive(), name: String = "T
                                                          timeout: .commandTimeout)])
     }
 
+    @Test func apfsVolumeWithSingleStorePassesAndErases() async throws {
+        let volume = plistResult(["APFSPhysicalStores": [["APFSPhysicalStore": "disk4s2"]],
+                                  "ParentWholeDisk": "disk5", "VolumeUUID": volumeUUID, "FilesystemType": "apfs"])
+        let runner = FakeRunner([volume, identity()[1], ok])
+        try await erase(runner, drive(format: .apfs))
+        let eraseCall = FakeRunner.Call(executable: "/usr/sbin/diskutil",
+                                        arguments: ["eraseDisk", "APFS", "T7", "GPT", "disk4"], timeout: .commandTimeout)
+        #expect(runner.calls == identityCalls() + [eraseCall])
+    }
+
+    @Test func apfsVolumeWithoutStoreIsRefused() async {
+        // ParentWholeDisk names disk4, but an APFS volume must prove its disk through exactly one store.
+        let runner = FakeRunner(identity())
+        await #expect(throws: EraseRefusal.driveChanged) { try await erase(runner, drive(format: .apfs)) }
+        #expect(runner.calls.count == 1)
+    }
+
     @Test func internalWholeDiskIsRefused() async {
         let runner = FakeRunner(identity(isInternal: true))
         await #expect(throws: EraseRefusal.driveChanged) { try await erase(runner) }
@@ -233,50 +227,30 @@ private func erase(_ runner: FakeRunner, _ d: Drive = drive(), name: String = "T
                                                                        timeout: .commandTimeout)])
     }
 
-    @Test func fallsBackToAdminOnPermissionError() async throws {
+    @Test func permissionFailureNeedsAdministratorAfterExactlyOneErase() async {
         let denied = ProcessResult(exitCode: 1, stdout: "", stderr: "Error: -69877: Couldn't open device\nPermission denied")
-        let runner = FakeRunner(identity() + [denied] + identity() + [ok])
-        try await erase(runner)
-        // The identity is checked again right before the administrator rerun.
-        #expect(runner.calls == identityCalls()
-                + [.init(executable: "/usr/sbin/diskutil", arguments: ["eraseDisk", "APFS", "T7", "GPT", "disk4"], timeout: .commandTimeout)]
-                + identityCalls()
-                + [.init(executable: "/usr/bin/osascript",
-                         arguments: ["-e", DriveEraser.adminScript(name: "T7", physicalDisk: "disk4")],
-                         timeout: .commandTimeout)])
-    }
-
-    @Test func driveChangedBeforeAdminRerunIsRefused() async {
-        let denied = ProcessResult(exitCode: 1, stdout: "", stderr: "Permission denied")
-        let runner = FakeRunner(identity() + [denied] + identity(volumeOn: "disk9"))
-        await #expect(throws: EraseRefusal.driveChanged) { try await erase(runner) }
+        let runner = FakeRunner(identity() + [denied])
+        await #expect(throws: EraseError.needsAdministrator) { try await erase(runner) }
+        let eraseCall = FakeRunner.Call(executable: "/usr/sbin/diskutil",
+                                        arguments: ["eraseDisk", "APFS", "T7", "GPT", "disk4"], timeout: .commandTimeout)
+        #expect(runner.calls == identityCalls() + [eraseCall])
+        #expect(runner.calls.filter { $0.arguments.first == "eraseDisk" }.count == 1)
         #expect(!runner.calls.map(\.executable).contains("/usr/bin/osascript"))
     }
 
-    @Test func fallbackIgnoresCase() async throws {
-        let runner = FakeRunner(identity() + [ProcessResult(exitCode: 1, stdout: "", stderr: "Operation NOT PERMITTED")] + identity() + [ok])
-        try await erase(runner)
-        #expect(runner.calls.last?.executable == "/usr/bin/osascript")
+    @Test func permissionTextIgnoresCase() async {
+        let runner = FakeRunner(identity() + [ProcessResult(exitCode: 1, stdout: "", stderr: "Operation NOT PERMITTED")])
+        await #expect(throws: EraseError.needsAdministrator) { try await erase(runner) }
+        #expect(runner.calls.count == 3)
     }
 
-    @Test func permissionTextInStdoutDoesNotRerun() async {
+    @Test func permissionTextInStdoutIsAGenericFailure() async {
         let runner = FakeRunner(identity() + [ProcessResult(exitCode: 1, stdout: "Permission denied", stderr: "")])
         await #expect(throws: EraseError.failed("Permission denied")) { try await erase(runner) }
         #expect(runner.calls.count == 3)
     }
 
-    @Test func permissionTextFromTheNameDoesNotRerun() async {
-        let name = "Permission denied"
-        let generic = ProcessResult(exitCode: 1, stdout: "", stderr: "Error: -69888: Couldn't unmount disk for permission DENIED\n")
-        let runner = FakeRunner(identity() + [generic])
-        await #expect(throws: EraseError.failed("Error: -69888: Couldn't unmount disk for permission DENIED")) {
-            try await erase(runner, name: name)
-        }
-        #expect(runner.calls.count == 3)
-        #expect(!runner.calls.map(\.executable).contains("/usr/bin/osascript"))
-    }
-
-    @Test func otherFailureThrowsTrimmedOutputWithoutAdminRetry() async {
+    @Test func otherFailureThrowsTrimmedOutput() async {
         let runner = FakeRunner(identity() + [ProcessResult(exitCode: 1, stdout: "", stderr: "  Error: -69888: Couldn't unmount disk\n")])
         await #expect(throws: EraseError.failed("Error: -69888: Couldn't unmount disk")) { try await erase(runner) }
         #expect(runner.calls.count == 3)
@@ -285,23 +259,6 @@ private func erase(_ runner: FakeRunner, _ d: Drive = drive(), name: String = "T
     @Test func otherFailureFallsBackToStdout() async {
         let runner = FakeRunner(identity() + [ProcessResult(exitCode: 1, stdout: "Could not find disk: disk4\n", stderr: "")])
         await #expect(throws: EraseError.failed("Could not find disk: disk4")) { try await erase(runner) }
-    }
-
-    @Test func adminCancelThrowsCancelled() async {
-        let denied = ProcessResult(exitCode: 1, stdout: "", stderr: "Permission denied")
-        let cancelled = ProcessResult(exitCode: 1, stdout: "", stderr: "0:180: execution error: User canceled. (-128)\n")
-        let runner = FakeRunner(identity() + [denied] + identity() + [cancelled])
-        await #expect(throws: EraseError.failed("Cancelled")) { try await erase(runner) }
-        #expect(runner.calls.count == 6)
-    }
-
-    @Test func adminFailureThrowsItsOutput() async {
-        let denied = ProcessResult(exitCode: 1, stdout: "", stderr: "Permission denied")
-        let failed = ProcessResult(exitCode: 1, stdout: "", stderr: "0:180: execution error: Error: -69888: Couldn't unmount disk (1)\n")
-        let runner = FakeRunner(identity() + [denied] + identity() + [failed])
-        await #expect(throws: EraseError.failed("0:180: execution error: Error: -69888: Couldn't unmount disk (1)")) {
-            try await erase(runner)
-        }
     }
 
     @Test func emptyOutputFailureNamesExitCode() async {

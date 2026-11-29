@@ -10,8 +10,11 @@ public enum EraseRefusal: Error, Equatable {
     case driveChanged
 }
 
-/// The erase command ran and failed; the message is its error output, or "Cancelled".
+/// The erase command ran and failed.
 public enum EraseError: Error, Equatable {
+    /// macOS refused the erase for lack of rights; the user can erase the drive in Disk Utility.
+    case needsAdministrator
+    /// Any other failure; the message is the command's error output.
     case failed(String)
 }
 
@@ -23,7 +26,6 @@ public enum EjectError: Error, Equatable {
 /// Both act on `Drive.physicalDiskBsdName`, never on a volume or container.
 public struct DriveEraser: Sendable {
     private static let diskutil = "/usr/sbin/diskutil"
-    private static let osascript = "/usr/bin/osascript"
     private static let ejectTimeout: Duration = .seconds(60)
     private static let infoTimeout: Duration = .seconds(10)
 
@@ -45,20 +47,10 @@ public struct DriveEraser: Sendable {
         ["eraseDisk", "APFS", name, "GPT", physicalDisk]
     }
 
-    /// AppleScript that reruns the erase with administrator privileges.
-    /// The shell text is fixed; only the name is user text, passed as an AppleScript string
-    /// literal through `quoted form of`, so the shell sees it as one single-quoted word.
-    public static func adminScript(name: String, physicalDisk: String) -> String {
-        precondition(physicalDisk.wholeMatch(of: /disk[0-9]+/) != nil)
-        let escaped = name
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        return "do shell script \"\(diskutil) eraseDisk APFS \" & quoted form of \"\(escaped)\" & \" GPT \(physicalDisk)\" with administrator privileges"
-    }
-
     /// Refuses in order: startup disk, internal disk, drive holding relocations, invalid name, invalid disk,
-    /// unresolved disk. Then re-verifies the drive's identity and erases as the user; on a permission
-    /// error it re-verifies again and reruns through the administrator prompt.
+    /// unresolved disk. Then re-verifies the drive's identity and runs the user-level erase exactly once.
+    /// There is no administrator fallback: a password prompt would leave a human-paced gap between
+    /// the identity check and the irreversible erase, in which the disk number could be reused.
     public func erase(_ drive: Drive, newName: String, relocationCount: Int, isInternal: Bool, isStartup: Bool) async throws {
         if isStartup { throw EraseRefusal.startupDisk }
         if isInternal { throw EraseRefusal.internalDisk }
@@ -72,14 +64,8 @@ public struct DriveEraser: Sendable {
         let result = try await runner.run(Self.diskutil, Self.eraseArguments(name: newName, physicalDisk: disk),
                                           timeout: .commandTimeout)
         if result.exitCode == 0 { return }
-        guard Self.isPermissionError(result, name: newName) else { throw EraseError.failed(Self.message(result)) }
-
-        try await verifyIdentity(of: drive)
-        let admin = try await runner.run(Self.osascript, ["-e", Self.adminScript(name: newName, physicalDisk: disk)],
-                                         timeout: .commandTimeout)
-        if admin.exitCode == 0 { return }
-        if (admin.stderr + admin.stdout).contains("(-128)") { throw EraseError.failed("Cancelled") }
-        throw EraseError.failed(Self.message(admin))
+        if Self.isPermissionError(result) { throw EraseError.needsAdministrator }
+        throw EraseError.failed(Self.message(result))
     }
 
     public func eject(_ drive: Drive) async throws(EjectError) {
@@ -109,13 +95,14 @@ public struct DriveEraser: Sendable {
 
     /// Guards against BSD name reuse: disk numbers are reassigned when drives come and go, so the
     /// recorded `physicalDiskBsdName` may now name a different disk. Asks diskutil where the volume
-    /// (by UUID) lives now, and whether that whole disk is internal. Any doubt throws `.driveChanged`.
+    /// (by UUID) lives now, and whether that whole disk is internal. An APFS volume must have exactly
+    /// one physical store. Any doubt throws `.driveChanged`.
     private func verifyIdentity(of drive: Drive) async throws {
         let disk = drive.physicalDiskBsdName
         guard UUID(uuidString: drive.volumeUUID) != nil,
               let volume = await info(drive.volumeUUID),
               DiskutilParsing.physicalDisk(fromInfoPlist: volume) == disk,
-              DiskutilParsing.apfsPhysicalStoreCount(fromInfoPlist: volume) <= 1,
+              Self.storeCountMatches(DiskutilParsing.apfsPhysicalStoreCount(fromInfoPlist: volume), format: drive.format),
               let whole = await info(disk),
               DiskutilParsing.isInternal(fromInfoPlist: whole) == false
         else { throw EraseRefusal.driveChanged }
@@ -133,9 +120,13 @@ public struct DriveEraser: Sendable {
         name.wholeMatch(of: /disk[0-9]+/) != nil
     }
 
-    /// Permission text in stderr only, after removing the new name so a name cannot trigger the rerun.
-    private static func isPermissionError(_ result: ProcessResult, name: String) -> Bool {
-        let text = result.stderr.replacingOccurrences(of: name, with: "", options: .caseInsensitive).lowercased()
+    private static func storeCountMatches(_ count: Int, format: DriveFormat) -> Bool {
+        format == .apfs ? count == 1 : count <= 1
+    }
+
+    /// Permission text in stderr. It only picks the message; nothing is rerun.
+    private static func isPermissionError(_ result: ProcessResult) -> Bool {
+        let text = result.stderr.lowercased()
         return text.contains("permission denied") || text.contains("not permitted")
     }
 

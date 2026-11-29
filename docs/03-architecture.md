@@ -97,7 +97,7 @@ headroom/
 | Service | Used for | Auth | Failure behaviour |
 |---|---|---|---|
 | DiskArbitration | Drive list, mount and unmount events, eject | none | Drives screen shows an error and a Retry button |
-| `diskutil` | Erase as APFS, drive details | admin prompt when macOS requires it | Erase sheet shows the `diskutil` error text |
+| `diskutil` | Erase as APFS, drive details | none | Erase sheet shows the `diskutil` error text |
 | `ditto` | Copying for relocation, restore and repair | none | Operation stops, partial copy is deleted, source stays untouched |
 | Developer tool CLIs | Command rules | none | Finding is marked failed with the command's error output |
 | System Settings URL | Opening the Full Disk Access pane | none | Onboarding shows the manual path in text |
@@ -108,9 +108,7 @@ headroom/
 - The app finds the physical disk from `diskutil info -plist <volume>`: the `APFSPhysicalStores` entry, without its slice suffix.
 - For other formats, the physical disk is the volume's whole disk from DiskArbitration.
 - Erase and Eject always act on the physical disk, stored as `physicalDiskBsdName`.
-- Erase runs `diskutil eraseDisk APFS <name> GPT <physicalDiskBsdName>` as the user first.
-- When that fails with a permission error, the app reruns it through `osascript` with administrator privileges, which shows the macOS password dialog.
-- The app never stores or sees the password.
+- Erase runs `diskutil eraseDisk APFS <name> GPT <physicalDiskBsdName>` as the user.
 
 ## State management
 - `AppModel` is the single global `@Observable` object, created in `HeadroomApp` and passed through the environment.
@@ -146,8 +144,7 @@ headroom/
 - Deletion uses `FileManager.removeItem`, which removes links without following them.
 - Trash uses `FileManager.trashItem`.
 - Commands run through `Process` with an argument array.
-- Exactly three fixed strings go through an interpreter: the login `PATH` read, the `osascript` erase call, and the `osascript` call that asks Finder to empty the Trash.
-- The `osascript` erase call quotes the drive name with AppleScript `quoted form of`.
+- Exactly two fixed strings go through an interpreter: the login PATH read and the osascript call that asks Finder to empty the Trash.
 - Drive names and folder names from the user are validated: 1 to 255 characters, no `/` and no `:`.
 - The rule catalog is part of the signed app bundle. The app loads no rules from disk or network.
 - The app requests Full Disk Access through the user, and works with reduced coverage without it.

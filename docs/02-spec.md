@@ -138,6 +138,7 @@ Status: approved, 2026-11-26
 - Erase requires the user to type the drive name exactly before the Erase button enables.
 - Erase is refused for internal disks, the startup disk, and drives that hold relocations.
 - Erase uses the GUID partition scheme and the name the user enters, defaulting to the current name.
+- If macOS refuses the erase for lack of rights, the app explains how to erase the drive in Disk Utility.
 - After erasing, the app explains that Finder offers encryption through right-click, Encrypt.
 - Each drive offers Eject. When the drive is busy, the app says so and names the blocking process when macOS reports it.
 
