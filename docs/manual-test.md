@@ -97,3 +97,4 @@ Use the spare APFS USB stick from Task 19 and throwaway folders only; never your
 - [ ] Unplug the USB stick that holds a relocation: a "<drive> disconnected" notification appears ("N relocated folders are unavailable until you reconnect it.") and the menu bar icon shows the warning triangle. Replugging clears the triangle within 5 s.
 - [ ] Click each notification: the main window opens on the right screen (low space on Overview, unplug on Drives), also when the window was closed and the app was only in the menu bar.
 - [ ] With VoiceOver, the menu bar item reads "Headroom", or "Headroom, warning" while the triangle shows.
+- [ ] Eject a drive that holds relocations from Headroom: no "disconnected" notification; unplugging it does post one.

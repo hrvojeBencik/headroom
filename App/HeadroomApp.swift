@@ -30,13 +30,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let item = target.flatMap(NotificationTarget.init(rawValue:))?.sidebarItem ?? .overview
             Self.model?.selection = item
             showApp()
+            Self.model?.pendingOpenMainWindow = true
             NotificationCenter.default.post(name: .headroomOpenMainWindow, object: nil)
         }
     }
 }
 
 /// The menu bar icon, with a warning triangle while a relocation is missing or broken. It also opens the main
-/// window when a notification asks for it.
+/// window when a notification asks for it. A click that launched the app arrives before the label exists, so the
+/// request is kept in `model.pendingOpenMainWindow` and checked on appear as well.
 private struct MenuBarLabel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -50,9 +52,16 @@ private struct MenuBarLabel: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.hasRelocationWarning ? "Headroom, warning" : "Headroom")
+        .onAppear(perform: openMainWindowIfPending)
         .onReceive(NotificationCenter.default.publisher(for: .headroomOpenMainWindow)) { _ in
-            openWindow(id: "main")
+            openMainWindowIfPending()
         }
+    }
+
+    private func openMainWindowIfPending() {
+        guard model.pendingOpenMainWindow else { return }
+        model.pendingOpenMainWindow = false
+        openWindow(id: "main")
     }
 }
 

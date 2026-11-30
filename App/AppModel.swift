@@ -67,9 +67,16 @@ final class AppModel {
     var selection: SidebarItem = .overview
     var settings: AppSettings {
         didSet {
-            // A new threshold starts a fresh policy, armed again.
+            // A new threshold starts a fresh policy, armed again, once the value has settled (a Stepper changes
+            // it step by step), and is checked right away.
             if settings.lowSpaceThresholdGB != oldValue.lowSpaceThresholdGB {
-                lowSpacePolicy = LowSpaceAlertPolicy(thresholdGB: settings.lowSpaceThresholdGB)
+                thresholdTask?.cancel()
+                thresholdTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    guard !Task.isCancelled, let self else { return }
+                    self.lowSpacePolicy = LowSpaceAlertPolicy(thresholdGB: self.settings.lowSpaceThresholdGB)
+                    self.refreshDiskStatus()
+                }
             }
         }
     }
@@ -82,6 +89,8 @@ final class AppModel {
     var isCleaning: Bool { if case .running = cleanState { true } else { false } }
     var heldApps: [RunningApp] = []
     var heldCount = 0
+    /// A notification click asked for the main window before the menu bar label could open it (cold launch).
+    var pendingOpenMainWindow = false
     /// Set when a retry skipped findings that were switched to "Delete permanently" after the confirmation.
     var deleteNotice = false
     @ObservationIgnored private var lastConfirmedDeletes = Set<Finding.ID>()
@@ -124,6 +133,9 @@ final class AppModel {
 
     @ObservationIgnored var services: AppServices
     @ObservationIgnored private var lowSpacePolicy: LowSpaceAlertPolicy
+    @ObservationIgnored private var thresholdTask: Task<Void, Never>?
+    /// Volume UUIDs the user ejected from Headroom: their unmount posts no "disconnected" notification.
+    @ObservationIgnored private var ejectedByUser: Set<String> = []
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var cleanTask: Task<Void, Never>?
     @ObservationIgnored private var timerTask: Task<Void, Never>?
@@ -450,6 +462,7 @@ final class AppModel {
 
     private func unpluggedDriveName(for event: DriveEvent) -> (uuid: String, name: String?)? {
         guard case .unmounted(let uuid) = event else { return nil }
+        if ejectedByUser.remove(uuid) != nil { return nil }
         return (uuid, drives.first { $0.volumeUUID == uuid }?.name)
     }
 
@@ -535,7 +548,13 @@ final class AppModel {
         if isErasing(drive) { throw .failed(String(localized: "The drive is being erased.")) }
         if isRelocating(on: drive) { throw .failed(String(localized: "Headroom is working on a folder on this drive.")) }
         await bootstrapTask?.value
-        try await services.driveEraser.eject(drive)
+        ejectedByUser.insert(drive.volumeUUID)
+        do {
+            try await services.driveEraser.eject(drive)
+        } catch {
+            ejectedByUser.remove(drive.volumeUUID)
+            throw error
+        }
         await reloadDrives()
         refreshDiskStatus()
     }
