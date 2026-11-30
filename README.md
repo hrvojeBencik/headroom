@@ -82,6 +82,12 @@ brew install xcodegen && make project && open Headroom.xcodeproj
 
 `make test` runs the package tests and `make build` builds the app. CI runs both on every pull request.
 
+## Contributing
+
+### Translations
+
+Headroom ships in English only. User-facing strings live in `App/Resources/Localizable.xcstrings`. Before adding a language, open `Headroom.xcodeproj` in Xcode and build once: Xcode fills the catalog automatically. Then add the language in the catalog editor.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
