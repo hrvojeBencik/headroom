@@ -60,8 +60,13 @@ enum RelocationText {
         }
     }
 
-    /// Any error from a relocation operation, in words. `driveName` names the relocation's drive.
-    static func message(for error: Error, driveName: String, home: String) -> String {
+    /// After Stop, the kit's journal did not clear: recovery at the next launch finishes the rollback.
+    static let unfinishedRollback = String(
+        localized: "Headroom could not finish putting things back. Quit and reopen Headroom to complete it.")
+
+    /// Any error from a relocation operation, in words. `driveName` names the relocation's drive; `driveConnected`
+    /// tells a journal left by a stopped operation (drive here) from one waiting for its drive.
+    static func message(for error: Error, driveName: String, home: String, driveConnected: Bool = false) -> String {
         switch error {
         case let failure as RelocationFailure:
             return Self.failure(failure)
@@ -78,6 +83,7 @@ enum RelocationText {
         case let journal as JournalError:
             switch journal {
             case .entryExists:
+                if driveConnected { return unfinishedRollback }
                 return String(localized: "An interrupted operation is still unfinished. Connect its drive and open Headroom again to finish it.")
             case .noEntry:
                 return String(localized: "Headroom lost track of this operation's journal.")

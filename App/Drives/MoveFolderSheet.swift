@@ -23,6 +23,8 @@ struct MoveFolderSheet: View {
     @State private var failures: [String: [RelocationFailure]] = [:]
     @State private var isChecking = false
     @State private var rejection: String?
+    /// Measures the folder picked with Choose…; cancelled when the sheet closes.
+    @State private var projectsMeasure: Task<Void, Never>?
 
     /// The drive as currently mounted, for its free space.
     private var currentDrive: Drive { model.drives.first { $0.id == drive.id } ?? drive }
@@ -43,6 +45,7 @@ struct MoveFolderSheet: View {
         .interactiveDismissDisabled(model.isMoving)
         .onExitCommand { model.dismissMoveSheet() }
         .task { await measureAll() }
+        .onDisappear { projectsMeasure?.cancel() }
         .alert("Choose another folder", isPresented: Binding(get: { rejection != nil }, set: { if !$0 { rejection = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -114,7 +117,7 @@ struct MoveFolderSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Move", action: move)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(selection.isEmpty || isChecking || model.isRelocationBusy || !isConnected)
+                    .disabled(selection.isEmpty || isChecking || model.relocationActionsDisabled || !isConnected)
             }
         }
     }
@@ -155,6 +158,7 @@ struct MoveFolderSheet: View {
         case .copying: String(localized: "\(item.title): Copying…")
         case .verifying: String(localized: "\(item.title): Verifying…")
         case .linking: String(localized: "\(item.title): Linking…")
+        case .puttingBack: String(localized: "\(item.title): Putting things back…")
         case .done:
             if let bytes = item.movedBytes {
                 String(localized: "\(item.title): Moved \(bytes.formatted(ByteCountFormatStyle(style: .file)))")
@@ -167,7 +171,7 @@ struct MoveFolderSheet: View {
     private func state(_ item: MoveProgressItem) -> ProgressRow.State {
         switch item.step {
         case .waiting: .waiting
-        case .copying, .verifying, .linking: .running
+        case .copying, .verifying, .linking, .puttingBack: .running
         case .done: .done
         case .failed(let reason): .failed(reason)
         }
@@ -249,9 +253,10 @@ struct MoveFolderSheet: View {
         failures["projects"] = nil
         statuses["projects"] = .measuring
         checked.insert("projects")
-        Task {
+        projectsMeasure?.cancel()
+        projectsMeasure = Task {
             let status = await Self.status(of: url)
-            if projectsSource == url { statuses["projects"] = status }
+            if !Task.isCancelled && projectsSource == url { statuses["projects"] = status }
         }
     }
 

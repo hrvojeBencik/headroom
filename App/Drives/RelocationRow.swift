@@ -89,19 +89,19 @@ struct RelocationRow: View {
                 Button("Undo") { confirmUndo = true }
                 Button("Delete backup") { confirmDeleteBackup = true }
             }
-            .disabled(model.isRelocationBusy)
+            .disabled(model.relocationActionsDisabled)
         case .active:
             HStack {
                 Spacer()
                 Button("Move back") { model.restore(relocation) }
             }
-            .disabled(model.isRelocationBusy)
+            .disabled(model.relocationActionsDisabled)
         case .broken:
             HStack {
                 Spacer()
                 Button("Repair") { model.repair(relocation) }
             }
-            .disabled(model.isRelocationBusy)
+            .disabled(model.relocationActionsDisabled)
         case .driveMissing, .destinationMissing:
             EmptyView()
         }

@@ -68,7 +68,7 @@ struct EjectButton: View {
             }
         }
         .accessibilityLabel("Eject \(drive.name)")
-        .disabled(isEjecting || !drive.physicalDiskResolved || model.isErasing(drive))
+        .disabled(isEjecting || !drive.physicalDiskResolved || model.isErasing(drive) || model.isRelocating(on: drive))
         .helpIf(drive.physicalDiskResolved ? nil : Drive.unresolvedHelp)
         .alert("Could not eject", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}

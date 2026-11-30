@@ -56,9 +56,13 @@ struct DrivesView: View {
                     }
                     if drive.format.rating != .notSuitable {
                         Button("Move folder…") { model.presentMoveSheet(drive) }
-                            .disabled(model.isRelocationBusy || model.isErasing(drive))
+                            .disabled(model.relocationActionsDisabled || model.isErasing(drive))
                     }
                     EjectButton(drive: drive)
+                }
+                if let activity = model.relocationActivity, activity.relocationID == nil, !model.isMoving,
+                   model.isRelocating(on: drive) {
+                    ProgressRow(title: activity.step, state: .running)
                 }
                 relocationList(model.relocations(on: drive))
             }

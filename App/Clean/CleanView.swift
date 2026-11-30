@@ -81,7 +81,7 @@ struct CleanView: View {
                             Text("Clean \(checkedBytes.formatted(ByteCountFormatStyle(style: .file)))")
                         }
                         .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(checked.isEmpty || isScanning)
+                        .disabled(checked.isEmpty || isScanning || model.isRelocationBusy)
                     }
                 }
             }
@@ -111,7 +111,7 @@ struct CleanView: View {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     Text("Quit \(names) to clean ^[\(model.heldCount) item](inflect: true)")
                     Spacer()
-                    Button("Retry") { model.retryHeld() }.disabled(isCleaning)
+                    Button("Retry") { model.retryHeld() }.disabled(isCleaning || model.isRelocationBusy)
                 }
             }
             if model.deleteNotice || model.heldNeedsConfirmation {
