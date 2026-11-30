@@ -69,3 +69,24 @@ Run once the relocation screens exist. Use a spare APFS USB stick and a throwawa
 
 - [ ] Relocate `~/HeadroomTest`, then unplug the stick during the copy: the move fails, `~/HeadroomTest` is still a real folder with every file, there is no `~/.HeadroomTest.headroom-backup`, and after replugging there is no `HeadroomTest` folder on the stick.
 - [ ] Relocate again with the stick plugged in: `~/HeadroomTest` becomes a link, Finder opens it on the stick, and `~/.HeadroomTest.headroom-backup` exists. Undo brings the real folder back and removes the stick copy.
+
+## Task 23
+
+Use the spare APFS USB stick from Task 19 and throwaway folders only; never your real `~/Projects` or your own SSD.
+
+- [ ] Create `~/HeadroomTestProjects` with a Flutter sample inside (`flutter create sample`). Drives → the stick → Move folder…: the sheet lists every target with its size or "Not found" (disabled), and the footer shows the total against the stick's free space.
+- [ ] Projects row → Choose…: picking the home folder or `~/Documents` shows an alert and is refused; picking `~/HeadroomTestProjects` shows its size and checks the row.
+- [ ] Move with Visual Studio Code open: the row lists "Quit Visual Studio Code first." and the "Quit Visual Studio Code" button shows an alert asking you to quit it yourself; nothing is moved. Quit it and click Move again.
+- [ ] The move shows Copying, Verifying, Linking, then done with the moved size in large type; the relocation row shows Awaiting confirmation with "Undo" and "Delete backup".
+- [ ] `cd ~/HeadroomTestProjects/sample && flutter build macos` succeeds through the old path.
+- [ ] Delete backup: the confirmation names the backup size, Return and Esc cancel; confirm it. The state becomes Active and `~/.HeadroomTestProjects.headroom-backup` is gone.
+- [ ] The menu bar panel and Overview show "1 backup waiting for confirmation" while a move awaits confirmation, and nothing once it is Active.
+- [ ] Unplug the stick: within 5 s the state becomes Drive missing, the menu bar panel and Overview show a warning row, and Drives shows the stick as "Not connected" with the explanation and no actions.
+- [ ] Plug it back in, then rename the stick in Finder while it is plugged in: the link is rewritten (`readlink ~/HeadroomTestProjects` shows the new name), the row notes the new location and the state is Active.
+- [ ] Move back: progress shows, then the alert "Delete the copy on <drive>?" with Delete as the default button; Delete removes the copy on the stick and `~/HeadroomTestProjects` is a real folder again.
+- [ ] Delete backup with a locked file inside: Headroom reports the leftover; Undo is no longer offered.
+- [ ] Undo after editing a file through ~/Projects: refused with the 'copy has changed' message. (Use the test folder: move it, edit a file through `~/HeadroomTestProjects`, then Undo.)
+- [ ] Quit Headroom mid-copy, relaunch: the source is intact and the partial copy is gone.
+- [ ] Move the folder again, replace the link with a real folder (`rm ~/HeadroomTestProjects && mkdir ~/HeadroomTestProjects`, add a file): the state becomes Broken and Repair merges the file onto the stick and restores the link.
+- [ ] Gradle target with a daemon running: "Stop Gradle daemons" clears the failure; simulator target with a booted simulator: "Shut down simulators" clears it.
+- [ ] Stop during a copy: the row shows "Stopped", the source is untouched and no copy remains on the stick.

@@ -16,6 +16,10 @@ struct AppServices {
     let runner: any ProcessRunning
     let driveMonitor: any DriveMonitoring
     let driveEraser: DriveEraser
+    let relocationStore: RelocationStore
+    let relocationJournal: RelocationJournal
+    let relocator: Relocator
+    let healthChecker: RelocationHealthChecker
 
     /// Built with the fallback `PATH` merge, so the app can start before the login shell has been asked.
     static func live() -> AppServices {
@@ -43,17 +47,38 @@ struct AppServices {
             artifactFinderFactory: { staleDays in
                 ProjectArtifactFinder(sizes: sizes, volumes: volumes, staleDays: staleDays, now: { Date() }, home: home)
             })
+        let apps = WorkspaceRunningAppCheck()
         let cleaner = Cleaner(
-            catalog: catalog, paths: paths, remover: FileManagerRemover(), runner: runner,
-            apps: WorkspaceRunningAppCheck(), space: space)
+            catalog: catalog, paths: paths, remover: FileManagerRemover(), runner: runner, apps: apps, space: space)
+        let support = AppDirectories.applicationSupport(home: home)
+        let relocationStore = RelocationStore(fileURL: relocationsFile(home: home))
+        let relocationJournal = RelocationJournal(fileURL: journalFile(home: home))
+        let relocator = Relocator(
+            paths: paths, store: relocationStore, journal: relocationJournal, copier: DittoCopier(runner: runner),
+            apps: apps, runner: runner, space: space, sizes: sizes)
+        let healthChecker = RelocationHealthChecker(
+            home: home, store: relocationStore, journal: relocationJournal, apps: apps, runner: runner)
         return AppServices(
             home: home, environment: environment, catalog: catalog,
             settingsStore: SettingsStore(defaults: .standard),
-            historyStore: HistoryStore(
-                fileURL: AppDirectories.applicationSupport(home: home).appending(path: "history.jsonl")),
+            historyStore: HistoryStore(fileURL: support.appending(path: "history.jsonl")),
             scanService: scanService, cleaner: cleaner, trashEmptier: TrashEmptier(runner: runner),
             volumeSpace: space, runner: runner, driveMonitor: DriveMonitor(runner: runner),
-            driveEraser: DriveEraser(runner: runner))
+            driveEraser: DriveEraser(runner: runner), relocationStore: relocationStore,
+            relocationJournal: relocationJournal, relocator: relocator, healthChecker: healthChecker)
+    }
+
+    /// The operations journal file, named in the "could not read" warning.
+    var journalURL: URL { Self.journalFile(home: home) }
+    /// The relocation records file, named in the "could not read" warning.
+    var relocationsURL: URL { Self.relocationsFile(home: home) }
+
+    private static func journalFile(home: URL) -> URL {
+        AppDirectories.applicationSupport(home: home).appending(path: "journal.json")
+    }
+
+    private static func relocationsFile(home: URL) -> URL {
+        AppDirectories.applicationSupport(home: home).appending(path: "relocations.json")
     }
 
     private static func emptyCatalog() -> RuleCatalog {

@@ -273,6 +273,21 @@ func recoversEachPhase(_ phase: JournalPhase) async throws {
     f.expectPreserved(entry)
 }
 
+@Test func connectDriveWithoutKnownDriveNameLeavesNameToApp() async throws {
+    let f = Fixture(); defer { f.remove() }
+    // Killed after linking but before the record was saved, and the drive is not connected: no drive or record names
+    // it, so the outcome carries no name and the app words it.
+    f.fill(f.backup)
+    f.link(f.source, to: f.dest)
+    let entry = try await f.begin(.relocate, .linked)
+
+    let outcome = try await f.relocator.recoverInterrupted(drives: [])
+
+    #expect(outcome == .connectDrive(name: nil, source: plainPath(f.source)))
+    #expect(kind(f.source) == .link && f.holdsFiles(f.backup))
+    #expect(try await f.journal.current() == entry)
+}
+
 @Test func driveNotMountedWithLinkToDriveFolderChangesNothing() async throws {
     let f = Fixture(); defer { f.remove() }
     // Killed after linking (and after saving the record); the drive is unplugged before the next launch, so the link

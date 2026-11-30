@@ -14,6 +14,18 @@ struct MenuBarPanel: View {
             ForEach(model.drives) { drive in
                 DriveCard(drive: drive, compact: true)
             }
+            if let message = model.recoveryMessage {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer()
+                        Button("OK") { model.recoveryMessage = nil }
+                    }
+                }
+            }
+            if RelocationWarnings.hasContent(model) {
+                RelocationWarnings(compact: true)
+            }
             lastScanLine
                 .font(.callout)
                 .foregroundStyle(.secondary)

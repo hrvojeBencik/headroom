@@ -10,16 +10,18 @@ public enum RecoveryOutcome: Sendable, Equatable {
     /// A move was cancelled or undone: the folder is at `source`, as before. `copyLeftOnDrive` names a drive copy that
     /// may remain (the drive was not mounted, the copy is used by a saved relocation, or it could not be removed).
     case rolledBack(source: String, copyLeftOnDrive: String?)
-    /// A move back was cancelled: the folder is still on the drive named `driveName`, linked from `source`.
-    case restoreRolledBack(source: String, driveName: String)
+    /// A move back was cancelled: the folder is still on the drive named `driveName` (nil when unknown), linked from
+    /// `source`.
+    case restoreRolledBack(source: String, driveName: String?)
     /// A move back finished: the folder is at `source`; the drive copy at `driveCopy` stays until it is deleted.
     case restoreFinished(source: String, driveCopy: String)
     /// A repair was cancelled or undone: the folder is at `source`, as before.
     case repairRolledBack(source: String)
     /// A repair finished. `leftover` names the merged folder when it could not be removed.
     case repairFinished(source: String, leftover: String?)
-    /// Nothing was changed: recovery needs the drive. The journal is kept, so recovery runs again.
-    case connectDrive(name: String, source: String)
+    /// Nothing was changed: recovery needs the drive. `name` is nil when neither a mounted drive nor a saved record names
+    /// it. The journal is kept, so recovery runs again.
+    case connectDrive(name: String?, source: String)
     /// Nothing was deleted and these paths need the user's attention. The journal is kept, except after a repair whose
     /// source folder is intact, where only a leftover tombstone is named.
     case manualAttention(paths: [String])
@@ -37,7 +39,7 @@ private struct Interrupted {
     /// entry was written), otherwise the journaled destination when it sits strictly inside the current mount path.
     /// Nil when the drive is not mounted or the folder cannot be placed on it; drive paths are then never touched.
     let dest: URL?
-    let driveName: String
+    let driveName: String?
 
     /// D as journaled at operation time.
     var journaledDest: URL { Files.plain(URL(filePath: entry.destination)) }
@@ -69,7 +71,7 @@ extension Relocator {
         let mount = drive.flatMap { connectedMount($0) }
         let s = Interrupted(entry: entry, source: Files.plain(URL(filePath: entry.source)), record: record, drive: drive,
                             dest: mount.flatMap { Self.driveFolder(entry, record: record, mount: $0) },
-                            driveName: drive?.name ?? record?.driveName ?? "the drive")
+                            driveName: drive?.name ?? record?.driveName)
         switch entry.operation {
         case .relocate: return try await recoverRelocate(s)
         case .restore: return try await recoverRestore(s)

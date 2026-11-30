@@ -57,6 +57,38 @@ struct DiskStatus: Equatable {
     }
 }
 
+/// A problem or notice to show under a relocation row. `failure` is set for a refusal that has a fix button.
+struct RelocationIssue: Equatable {
+    let message: String
+    var failure: RelocationFailure?
+}
+
+/// One step of a running relocation operation: copying, verifying, linking or another named step.
+struct RelocationActivity: Equatable {
+    /// The relocation the operation runs on; nil for a move, which shows its progress in the Move folder sheet.
+    let relocationID: Relocation.ID?
+    var step: String
+    /// Whether Stop is offered: moves and moves back can be cancelled while copying and verifying.
+    var stoppable: Bool
+}
+
+/// One target of a move, as the Move folder sheet shows it.
+struct MoveProgressItem: Identifiable, Equatable {
+    enum Step: Equatable { case waiting, copying, verifying, linking, done, failed(String) }
+
+    let id: String
+    let title: String
+    var step: Step = .waiting
+    var movedBytes: Int64?
+}
+
+/// A finished move back whose drive copy the user may delete.
+struct DriveCopyPrompt: Identifiable, Equatable {
+    var id: Relocation.ID { relocation.id }
+    let relocation: Relocation
+    let driveName: String
+}
+
 /// Another erase is already running.
 struct EraseInProgress: Error, LocalizedError {
     var errorDescription: String? { String(localized: "Another erase is already running.") }
@@ -91,6 +123,30 @@ final class AppModel {
     /// The drive the erase sheet is open for.
     var eraseSheetDrive: Drive?
 
+    // Relocation
+    var relocations: [Relocation] = []
+    /// Set while a relocation operation or launch recovery runs. Every relocation action is disabled meanwhile, so
+    /// only one runs at a time (the kit's journal also refuses a second one).
+    var isRelocationBusy = false
+    var relocationActivity: RelocationActivity?
+    var relocationIssues: [Relocation.ID: RelocationIssue] = [:]
+    /// Relocations whose link the health check pointed at the drive's new mount path this session.
+    var rewrittenLinks: Set<Relocation.ID> = []
+    /// Relocations whose link needed rewriting but could not be rewritten.
+    var rewriteFailures: Set<Relocation.ID> = []
+    var journalUnreadable = false
+    var relocationsUnreadable = false
+    /// What launch recovery did, shown once in an alert and in the menu bar panel.
+    var recoveryMessage: String?
+    /// The drive the Move folder sheet is open for.
+    var moveSheetDrive: Drive?
+    var moveProgress: [MoveProgressItem] = []
+    /// Set while the Move folder sheet's targets run; the sheet cannot be closed meanwhile.
+    var isMoving = false
+    var driveCopyPrompt: DriveCopyPrompt?
+    /// A relocation message with no row to show it in, such as a failed drive copy deletion.
+    var relocationAlert: String?
+
     @ObservationIgnored private var services: AppServices
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var cleanTask: Task<Void, Never>?
@@ -102,6 +158,9 @@ final class AppModel {
     @ObservationIgnored private var bootstrapTask: Task<Void, Never>?
     @ObservationIgnored private var activeCleaner: Cleaner?
     @ObservationIgnored private var rulesCache: [String: Rule]?
+    @ObservationIgnored private var startupTask: Task<Void, Never>?
+    @ObservationIgnored private var healthTask: Task<Void, Never>?
+    @ObservationIgnored private var operationTask: Task<Void, Never>?
 
     init(services: AppServices) {
         self.services = services
@@ -116,8 +175,24 @@ final class AppModel {
         bootstrapTask = Task { [weak self] in
             await self?.bootstrap()
             self?.startTimers()
-            self?.startDriveMonitoring()
         }
+        startupTask = Task { [weak self] in
+            await self?.bootstrapTask?.value
+            await self?.startRelocationMonitoring()
+        }
+    }
+
+    /// Launch order: drives, recovery of an interrupted operation (once), relocations, health check, then drive events.
+    private func startRelocationMonitoring() async {
+        // The stream is created first so no event is lost while the startup steps run.
+        let events = services.driveMonitor.events()
+        isRelocationBusy = true
+        await reloadDrives()
+        await recoverInterruptedOperation()
+        await reloadRelocations()
+        isRelocationBusy = false
+        await runHealthCheck()
+        startDriveMonitoring(events)
     }
 
     /// Loads the login shell's `PATH` once and rebuilds the services that run commands.
@@ -282,7 +357,10 @@ final class AppModel {
     }
 
     func currentGuard() -> PathGuard {
-        PathGuard(home: services.home, driveZones: [])
+        let paths = HomePaths(home: services.home)
+        let roots = settings.projectRoots.map { paths.expand($0) }
+        return PathGuard(
+            home: services.home, driveZones: DriveZone.zones(drives: drives, relocations: relocations, projectRoots: roots))
     }
 
     private func startClean(only ids: Set<Finding.ID>?, confirmedDeletes: Set<Finding.ID>) {
@@ -369,18 +447,15 @@ final class AppModel {
 
     // MARK: Drives
 
-    /// Loads the drives once, then reloads them and the startup disk status on every drive event.
-    private func startDriveMonitoring() {
+    /// Reloads the drives, the startup disk status and relocation health on every drive event.
+    private func startDriveMonitoring(_ events: AsyncStream<DriveEvent>) {
         guard driveTask == nil else { return }
-        let monitor = services.driveMonitor
-        // The stream is created first so no event is lost while the initial load runs.
-        let events = monitor.events()
         driveTask = Task { [weak self] in
-            await self?.reloadDrives()
             for await _ in events {
                 if Task.isCancelled { return }
                 await self?.reloadDrives()
                 self?.refreshDiskStatus()
+                await self?.runHealthCheck()
             }
         }
     }
@@ -440,8 +515,11 @@ final class AppModel {
 
     private func performErase(_ drive: Drive, newName: String) async throws {
         await bootstrapTask?.value
-        // Task 23 sums the AppModel.relocations that live on this drive here; until then none exist.
-        let relocationCount = 0
+        await reloadRelocations()
+        // Every volume of the drive's physical disk goes with the erase.
+        let volumes = Set(drives.filter { $0.physicalDiskBsdName == drive.physicalDiskBsdName }.map(\.volumeUUID))
+            .union([drive.volumeUUID])
+        let relocationCount = relocations.filter { volumes.contains($0.driveVolumeUUID) }.count
         try await services.driveEraser.erase(
             drive, newName: newName, relocationCount: relocationCount, isInternal: false, isStartup: false)
         await reloadDrives()
@@ -469,11 +547,379 @@ final class AppModel {
     func startTimers() {
         guard timerTask == nil else { return }
         timerTask = Task { [weak self] in
+            var minutes = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
                 if Task.isCancelled { return }
                 self?.refreshDiskStatus()
+                minutes += 1
+                // Relocation health every 300 seconds.
+                if minutes % 5 == 0 { await self?.runHealthCheck() }
             }
+        }
+    }
+
+    // MARK: Relocation
+
+    /// Relocations waiting for Delete backup or Undo.
+    var backupsAwaitingCount: Int { relocations.filter { $0.state == .awaitingConfirmation }.count }
+
+    /// Relocations in Drive missing, Destination missing or Broken.
+    var relocationWarnings: [Relocation] { relocations.filter { $0.state.isWarning } }
+
+    /// The relocation's drive when it is mounted.
+    func connectedDrive(for relocation: Relocation) -> Drive? {
+        drives.first { $0.volumeUUID == relocation.driveVolumeUUID && $0.mountPath != nil }
+    }
+
+    /// The drive's current name when mounted, else the name saved with the relocation.
+    func driveName(for relocation: Relocation) -> String {
+        connectedDrive(for: relocation)?.name ?? relocation.driveName
+    }
+
+    func relocations(on drive: Drive) -> [Relocation] {
+        relocations.filter { $0.driveVolumeUUID == drive.volumeUUID }
+    }
+
+    func displayPath(_ path: String) -> String { RelocationText.displayPath(path, home: homePath) }
+
+    var homeURL: URL { services.home }
+
+    /// Why a folder picked for the `projects` target cannot be moved, or nil when it can: it must resolve strictly
+    /// inside the home folder, and the path guard must allow renaming it (home and protected folders are refused).
+    func projectsSourceRefusal(_ url: URL) -> String? {
+        let refused = String(localized: "Headroom cannot move \(displayPath(url.path(percentEncoded: false))). Choose a folder inside your home folder that is not a folder macOS protects, such as Documents or Library.")
+        guard let resolved = try? currentGuard().check(url, for: .rename, within: nil),
+              let home = try? PathGuard.resolve(services.home) else { return refused }
+        let parts = { (u: URL) in
+            u.path(percentEncoded: false).split(separator: "/").map { $0.precomposedStringWithCanonicalMapping.lowercased() }
+        }
+        let r = parts(resolved), h = parts(home)
+        guard r.count > h.count, Array(r.prefix(h.count)) == h else { return refused }
+        return nil
+    }
+
+    var journalPath: String { services.journalURL.path(percentEncoded: false) }
+    var relocationsPath: String { services.relocationsURL.path(percentEncoded: false) }
+
+    func reloadRelocations() async {
+        do {
+            let stored = try await services.relocationStore.all()
+            if relocations != stored { relocations = stored }
+            relocationsUnreadable = false
+        } catch {
+            relocationsUnreadable = true
+            Log.app.error("Relocations load failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Evaluates every relocation, rewrites links after a mount path change and saves the states. Skipped while a
+    /// relocation operation runs (the operation runs it when it ends); a call during a running check waits for it.
+    func runHealthCheck() async {
+        if let healthTask {
+            await healthTask.value
+            return
+        }
+        guard !isRelocationBusy else { return }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.performHealthCheck()
+        }
+        healthTask = task
+        await task.value
+        healthTask = nil
+    }
+
+    private func performHealthCheck() async {
+        let store = services.relocationStore
+        let checker = services.healthChecker
+        let current = drives
+        let stored: [Relocation]
+        do {
+            stored = try await store.all()
+            relocationsUnreadable = false
+        } catch {
+            relocationsUnreadable = true
+            Log.app.error("Relocations load failed: \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        do {
+            let result = try await checker.check(stored, drives: current)
+            journalUnreadable = result.journalUnreadable
+            rewriteFailures = Set(result.rewriteFailures)
+            rewrittenLinks.formUnion(result.reports.filter(\.linkRewritten).map(\.relocationId))
+        } catch {
+            Log.app.error("Relocation health check failed: \(error.localizedDescription, privacy: .public)")
+        }
+        await reloadRelocations()
+    }
+
+    private func recoverInterruptedOperation() async {
+        do {
+            if let outcome = try await services.relocator.recoverInterrupted(drives: drives) {
+                recoveryMessage = RelocationText.recovery(outcome, home: homePath)
+                Log.app.info("Recovered an interrupted relocation operation")
+            }
+        } catch {
+            recoveryMessage = RelocationText.recoveryFailed(error)
+            Log.app.error("Relocation recovery failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Starts `body` as the one relocation operation, after a running health check. Returns false while another
+    /// operation runs. Afterwards relocations, drives and health are reloaded.
+    @discardableResult
+    private func runRelocationOperation(_ relocationID: Relocation.ID?, step: String, stoppable: Bool = false,
+                                        _ body: @escaping @MainActor () async -> Void) -> Bool {
+        guard !isRelocationBusy else { return false }
+        isRelocationBusy = true
+        if let relocationID { relocationIssues[relocationID] = nil }
+        relocationActivity = RelocationActivity(relocationID: relocationID, step: step, stoppable: stoppable)
+        operationTask = Task { [weak self] in
+            guard let self else { return }
+            await self.startupTask?.value
+            await self.healthTask?.value
+            await body()
+            await self.reloadRelocations()
+            self.relocationActivity = nil
+            self.isRelocationBusy = false
+            self.operationTask = nil
+            await self.reloadDrives()
+            self.refreshDiskStatus()
+            await self.runHealthCheck()
+        }
+        return true
+    }
+
+    /// Cancels a running move or move back. The kit discards the partial copy and leaves the source as it was.
+    func stopRelocationOperation() {
+        guard relocationActivity?.stoppable == true else { return }
+        operationTask?.cancel()
+    }
+
+    /// After a cancelled stream the kit is still rolling back. Waits (up to a minute) until its journal is clear, so
+    /// the next operation does not start during the rollback. The wait itself is not cancelled.
+    private func waitForRollback() async {
+        let journal = services.relocationJournal
+        await Task.detached {
+            for _ in 0..<300 {
+                let pending: Bool
+                do { pending = try await journal.current() != nil } catch { return }
+                guard pending else { return }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }.value
+    }
+
+    private func report(_ error: Error, for relocation: Relocation) {
+        let message = RelocationText.message(for: error, driveName: driveName(for: relocation), home: homePath)
+        relocationIssues[relocation.id] = RelocationIssue(message: message, failure: error as? RelocationFailure)
+        Log.app.error("Relocation operation failed: \(String(describing: error), privacy: .private)")
+    }
+
+    private static func stepTitle(_ progress: RelocationProgress) -> String {
+        switch progress {
+        case .copying: String(localized: "Copying…")
+        case .verifying: String(localized: "Verifying…")
+        case .linking: String(localized: "Linking…")
+        case .finished: String(localized: "Done")
+        }
+    }
+
+    // MARK: Move
+
+    func presentMoveSheet(_ drive: Drive) {
+        guard !isRelocationBusy else { return }
+        moveProgress = []
+        moveSheetDrive = drive
+    }
+
+    func dismissMoveSheet() {
+        guard !isMoving else { return }
+        moveSheetDrive = nil
+        moveProgress = []
+    }
+
+    func preconditionFailures(_ target: RelocationTarget, source: URL, drive: Drive) async -> [RelocationFailure] {
+        await bootstrapTask?.value
+        return await services.relocator.preconditionFailures(target: target, source: source, drive: drive)
+    }
+
+    /// Relocates the targets one after another. Each ends done or failed with its reason in `moveProgress`.
+    func relocate(_ targets: [(RelocationTarget, URL)], to drive: Drive) {
+        guard !targets.isEmpty, !isRelocationBusy else { return }
+        moveProgress = targets.map { MoveProgressItem(id: $0.0.id, title: $0.0.displayName) }
+        isMoving = true
+        runRelocationOperation(nil, step: String(localized: "Moving…"), stoppable: true) { [weak self] in
+            guard let self else { return }
+            for (index, (target, source)) in targets.enumerated() {
+                if Task.isCancelled {
+                    self.setMoveStep(index, .failed(String(localized: "Stopped")))
+                    continue
+                }
+                await self.relocateOne(target, source: source, drive: drive, index: index)
+            }
+            self.isMoving = false
+        }
+    }
+
+    private func setMoveStep(_ index: Int, _ step: MoveProgressItem.Step, movedBytes: Int64? = nil) {
+        guard moveProgress.indices.contains(index) else { return }
+        moveProgress[index].step = step
+        if let movedBytes { moveProgress[index].movedBytes = movedBytes }
+    }
+
+    private func relocateOne(_ target: RelocationTarget, source: URL, drive: Drive, index: Int) async {
+        setMoveStep(index, .copying)
+        var finished = false
+        do {
+            for try await progress in await services.relocator.relocate(target: target, source: source, drive: drive) {
+                switch progress {
+                case .copying: setMoveStep(index, .copying)
+                case .verifying: setMoveStep(index, .verifying)
+                case .linking: setMoveStep(index, .linking)
+                case .finished(let record):
+                    finished = true
+                    setMoveStep(index, .done, movedBytes: record.sizeBytes)
+                }
+            }
+            if !finished {
+                setMoveStep(index, .failed(String(localized: "Stopped")))
+                await waitForRollback()
+            }
+        } catch {
+            setMoveStep(index, .failed(RelocationText.message(for: error, driveName: drive.name, home: homePath)))
+            Log.app.error("Move failed: \(String(describing: error), privacy: .private)")
+        }
+        await reloadRelocations()
+    }
+
+    // MARK: Confirm, undo, move back, repair
+
+    func deleteBackup(_ relocation: Relocation) {
+        runRelocationOperation(relocation.id, step: String(localized: "Deleting backup…")) { [weak self] in
+            guard let self else { return }
+            do {
+                if case .leftover(let path) = try await self.services.relocator.deleteBackup(relocation.id) {
+                    self.relocationIssues[relocation.id] = RelocationIssue(
+                        message: RelocationText.backupLeftover(path, home: self.homePath))
+                }
+            } catch {
+                self.report(error, for: relocation)
+            }
+        }
+    }
+
+    func undo(_ relocation: Relocation) {
+        guard let drive = connectedDrive(for: relocation) else {
+            report(RelocationFailure.driveNotConnected, for: relocation)
+            return
+        }
+        runRelocationOperation(relocation.id, step: String(localized: "Undoing…")) { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.services.relocator.undo(relocation.id, drive: drive)
+            } catch {
+                self.report(error, for: relocation)
+            }
+        }
+    }
+
+    /// Moves the folder back. On success, asks whether to delete the drive copy.
+    func restore(_ relocation: Relocation) {
+        guard let drive = connectedDrive(for: relocation) else {
+            report(RelocationFailure.driveNotConnected, for: relocation)
+            return
+        }
+        runRelocationOperation(relocation.id, step: Self.stepTitle(.copying), stoppable: true) { [weak self] in
+            guard let self else { return }
+            var restored: Relocation?
+            do {
+                for try await progress in await self.services.relocator.restore(relocation.id, drive: drive) {
+                    if case .finished(let record) = progress { restored = record }
+                    self.relocationActivity?.step = Self.stepTitle(progress)
+                    if progress == .linking { self.relocationActivity?.stoppable = false }
+                }
+                if let restored {
+                    self.driveCopyPrompt = DriveCopyPrompt(relocation: restored, driveName: drive.name)
+                } else {
+                    self.report(CancellationError(), for: relocation)
+                    await self.waitForRollback()
+                }
+            } catch {
+                self.report(error, for: relocation)
+            }
+        }
+    }
+
+    /// Deletes the drive copy of a moved-back folder. The kit refuses when anything still uses the copy.
+    func deleteDriveCopy(_ prompt: DriveCopyPrompt) {
+        driveCopyPrompt = nil
+        Task { [weak self] in
+            guard let self else { return }
+            await self.operationTask?.value
+            guard let drive = self.drives.first(where: { $0.volumeUUID == prompt.relocation.driveVolumeUUID }) else {
+                self.relocationAlert = RelocationText.failure(.driveNotConnected)
+                return
+            }
+            let step = String(localized: "Deleting the drive copy…")
+            let started = self.runRelocationOperation(nil, step: step) { [weak self] in
+                guard let self else { return }
+                do {
+                    try await self.services.relocator.deleteDriveCopy(of: prompt.relocation, drive: drive)
+                } catch {
+                    self.relocationAlert = RelocationText.message(for: error, driveName: drive.name, home: self.homePath)
+                    Log.app.error("Drive copy deletion failed: \(String(describing: error), privacy: .private)")
+                }
+            }
+            if !started {
+                self.relocationAlert = String(localized: "Another relocation operation is running. Try again when it ends.")
+            }
+        }
+    }
+
+    func repair(_ relocation: Relocation) {
+        guard let drive = connectedDrive(for: relocation) else {
+            report(RelocationFailure.driveNotConnected, for: relocation)
+            return
+        }
+        runRelocationOperation(relocation.id, step: String(localized: "Repairing…")) { [weak self] in
+            guard let self else { return }
+            do {
+                if case .leftover(let path) = try await self.services.healthChecker.repair(relocation, drive: drive) {
+                    self.relocationIssues[relocation.id] = RelocationIssue(
+                        message: RelocationText.repairLeftover(path, home: self.homePath))
+                }
+            } catch {
+                self.report(error, for: relocation)
+            }
+        }
+    }
+
+    /// Clears a relocation's message, after the user fixed what it named.
+    func clearIssue(_ id: Relocation.ID) { relocationIssues[id] = nil }
+
+    // MARK: Fixes
+
+    /// Returns an error message, or nil when the daemons were stopped.
+    func stopGradleDaemons() async -> String? {
+        await bootstrapTask?.value
+        do {
+            try await services.relocator.stopGradleDaemons()
+            return nil
+        } catch {
+            return RelocationText.message(for: error, driveName: "", home: homePath)
+        }
+    }
+
+    /// Returns an error message, or nil when every simulator was shut down.
+    func shutDownSimulators() async -> String? {
+        await bootstrapTask?.value
+        do {
+            try await services.relocator.shutDownSimulators()
+            return nil
+        } catch {
+            return RelocationText.message(for: error, driveName: "", home: homePath)
         }
     }
 }

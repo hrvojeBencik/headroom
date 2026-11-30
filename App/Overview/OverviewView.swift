@@ -21,6 +21,13 @@ struct OverviewView: View {
                 ForEach(model.drives) { drive in
                     DriveCard(drive: drive)
                 }
+                if RelocationWarnings.hasContent(model) {
+                    GroupBox("Moved folders") {
+                        RelocationWarnings()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(4)
+                    }
+                }
                 if model.settings.lastScanAt != nil {
                     lastScanBox
                 } else {
