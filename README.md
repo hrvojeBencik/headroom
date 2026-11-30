@@ -1,0 +1,87 @@
+# Headroom
+
+Headroom is a native macOS menu bar app for developers. It finds the caches, build products and tool data that pile up on your startup disk, lets you review every item, then cleans only what you checked. It can also move big folders (DerivedData, simulators, SDKs, project folders) to an external drive and leave a link behind, so your tools keep working while the disk frees up. The app makes no network requests and collects no telemetry.
+
+Headroom is free and open source under the MIT license. It is not affiliated with Apple.
+
+## Install
+
+With Homebrew:
+
+```sh
+brew install --cask hrvojeBencik/tap/headroom
+```
+
+Or download the DMG from the [GitHub Releases](https://github.com/hrvojeBencik/headroom/releases) page and drag Headroom to Applications.
+
+Headroom needs macOS 14 or later.
+
+## What Headroom touches
+
+Every cleaning rule lives in [`rules.json`](Packages/HeadroomKit/Sources/HeadroomKit/Catalog/rules.json). Nothing outside these locations is ever scanned for cleaning, and Headroom also looks for build artifacts inside the project folders you add in Settings. `~` is your home folder.
+
+| ID | Location or command | Default action |
+|---|---|---|
+| `xcode.derived-data` | `~/Library/Developer/Xcode/DerivedData/*` | Delete permanently |
+| `xcode.device-support` | `~/Library/Developer/Xcode/*DeviceSupport/*` | Delete permanently |
+| `xcode.previews` | `~/Library/Developer/Xcode/UserData/Previews` | Delete permanently |
+| `xcode.archives` | `~/Library/Developer/Xcode/Archives/*` | Move to Trash |
+| `simulator.caches` | `~/Library/Developer/CoreSimulator/Caches` | Delete permanently |
+| `simulator.unavailable` | `xcrun simctl delete unavailable` | Run command |
+| `android.gradle-caches` | `~/.gradle/caches` | Delete permanently |
+| `android.gradle-wrapper` | `~/.gradle/wrapper/dists/*` | Delete permanently |
+| `android.avd` | `~/.android/avd/*.avd` | Move to Trash |
+| `android.system-images` | `~/Library/Android/sdk/system-images/*` | Move to Trash |
+| `packages.npm` | `~/.npm/_cacache` | Delete permanently |
+| `packages.yarn` | `~/Library/Caches/Yarn` | Delete permanently |
+| `packages.pnpm` | `pnpm store prune` | Run command |
+| `packages.pub` | `~/.pub-cache/hosted` | Delete permanently |
+| `packages.cocoapods` | `~/Library/Caches/CocoaPods` | Delete permanently |
+| `packages.homebrew` | `brew cleanup --prune=all` | Run command |
+| `packages.pip` | `~/Library/Caches/pip` | Delete permanently |
+| `packages.cargo` | `~/.cargo/registry/cache`, `~/.cargo/registry/src` | Delete permanently |
+| `packages.go` | `go clean -modcache` | Run command |
+| `docker.prune` | `docker system prune -f` | Run command |
+| `general.app-caches` | `~/Library/Caches/*` (except `~/Library/Caches/Yarn`, `~/Library/Caches/CocoaPods`, `~/Library/Caches/pip`, `~/Library/Caches/Homebrew`) | Delete permanently |
+| `general.logs` | `~/Library/Logs/*` | Delete permanently |
+| `general.trash` | `~/.Trash/*` | Delete permanently |
+
+Folders you can relocate to an external drive (copied to `<drive>/Headroom/<id>` behind a link, except projects, which keep their folder name):
+
+| ID | Source |
+|---|---|
+| `projects` | A project folder you choose |
+| `xcode.derived-data` | `~/Library/Developer/Xcode/DerivedData` |
+| `xcode.archives` | `~/Library/Developer/Xcode/Archives` |
+| `xcode.device-support` | `~/Library/Developer/Xcode/iOS DeviceSupport` |
+| `simulator.devices` | `~/Library/Developer/CoreSimulator/Devices` |
+| `android.sdk` | `~/Library/Android/sdk` |
+| `android.avd` | `~/.android/avd` |
+| `gradle` | `~/.gradle` |
+| `pub-cache` | `~/.pub-cache` |
+| `npm` | `~/.npm` |
+| `cocoapods` | `~/Library/Caches/CocoaPods` |
+
+## Safety
+
+- Review before removal: nothing is removed unless you checked it in the review list, and quitting a tool first is required where a rule says so.
+- Each item goes to the Trash or is deleted permanently, as you choose per item. Permanent deletes are confirmed in a separate sheet.
+- A path guard checks every removal, copy, rename and link right before it runs. It resolves links, requires the real path to sit inside the rule's location, and always refuses `/`, your home folder, `~/Library`, `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music` and any `.git` folder.
+- Relocation uses verified copies and keeps a hidden backup of the original until you confirm the move.
+- A journal records each relocation step, so after a crash or a quit mid-move the next launch rolls back or completes the half-finished step without losing data.
+
+## Adding a rule
+
+Edit `Packages/HeadroomKit/Sources/HeadroomKit/Catalog/rules.json`, then run `make test`.
+
+## Building from source
+
+```sh
+brew install xcodegen && make project && open Headroom.xcodeproj
+```
+
+`make test` runs the package tests and `make build` builds the app. CI runs both on every pull request.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

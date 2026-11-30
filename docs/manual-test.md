@@ -1,3 +1,29 @@
+# Manual test checklist
+
+Run this before each release. Interactive checks need clicks or hardware, so they are not covered by `make test`.
+
+## Before you start
+
+- Use a spare USB stick for every drive check. Never use your main SSD.
+- Back up the stick first: erase checks wipe it.
+- Use throwaway folders such as `~/HeadroomTest`, never your real `~/Projects`.
+- Build the app with `make build`, then launch the built Headroom.app.
+
+## Release checklist
+
+Work through the sections in this order:
+
+1. Task 12: window shell and menu bar icon.
+2. Task 13: scan and review list on the Clean screen.
+3. Task 14: clean runs, confirmations and the summary.
+4. Task 15: History.
+5. Task 16: menu bar panel and Overview.
+6. Task 19: Drives, erase and eject (spare USB stick).
+7. Task 21: relocation, including unplugging during a copy.
+8. Task 23: relocation screens, backups, repair and move back.
+9. Task 24: notifications and the warning badge.
+10. Task 25: onboarding and Settings.
+
 ## Task 12: AppModel and main window shell
 
 - [ ] The menu bar icon appears and no Dock icon shows at launch.
