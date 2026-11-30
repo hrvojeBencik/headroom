@@ -129,14 +129,8 @@ public actor Relocator {
         return e
     }
 
-    /// The target's quit-first apps that are running, its Gradle daemons and its booted simulators, in that order.
     private func toolsInUse(_ target: RelocationTarget) async -> [RelocationFailure] {
-        var failures: [RelocationFailure] = []
-        let running = apps.running(among: target.quitFirst)
-        if !running.isEmpty { failures.append(.appsRunning(running)) }
-        if target.extraPrecondition == .gradleDaemonsStopped, await gradleDaemonsRunning() { failures.append(.gradleDaemonsRunning) }
-        if target.extraPrecondition == .simulatorsShutDown, await simulatorsBooted() { failures.append(.simulatorsBooted) }
-        return failures
+        await ToolsInUse(apps: apps, runner: runner).failures(target)
     }
 
     /// A source must sit strictly inside home and must not be home or a protected folder. A guard without drive zones
@@ -147,20 +141,6 @@ public actor Relocator {
 
     /// The drive's mount path when it is mounted, outside home and not an ancestor of home.
     private func connectedMount(_ drive: Drive) -> URL? { Files.connectedMount(drive, home: paths.home) }
-
-    private func gradleDaemonsRunning() async -> Bool {
-        let result = try? await runner.run("/usr/bin/pgrep", ["-f", "GradleDaemon"], timeout: .commandTimeout)
-        return result?.exitCode == 0
-    }
-
-    /// Fails closed: when simctl cannot run, exits non-zero or prints something unreadable, simulators count as booted.
-    private func simulatorsBooted() async -> Bool {
-        guard let result = try? await runner.run("/usr/bin/xcrun", ["simctl", "list", "devices", "booted", "-j"], timeout: .commandTimeout),
-              result.exitCode == 0 else { return true }
-        guard let json = try? JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any],
-              let devices = json["devices"] as? [String: Any] else { return true }
-        return devices.values.contains { ($0 as? [Any])?.isEmpty == false }
-    }
 
     // MARK: Relocate
 
@@ -348,10 +328,7 @@ public actor Relocator {
             throw RelocationFailure.driveNotConnected
         }
         // A tool writing through the link while Undo runs would lose those writes, so the same tools must be stopped.
-        if let target = RelocationTarget.all.first(where: { $0.id == record.targetId }),
-           let busy = await toolsInUse(target).first {
-            throw busy
-        }
+        if let busy = await ToolsInUse(apps: apps, runner: runner).firstFailure(targetId: record.targetId) { throw busy }
         let source = Files.plain(URL(filePath: record.sourcePath))
         let backup = try backupOf(record, source: source)
         let dest = Files.destination(mount, record.destinationPath)
@@ -558,6 +535,29 @@ public actor Relocator {
 
 // MARK: Recovery
 
+/// What `recoverInterrupted` did, for the app to put into words. Paths are absolute.
+public enum RecoveryOutcome: Sendable, Equatable {
+    /// A move was finished up to the link: the folder is on the drive and its internal backup still exists, so the user
+    /// should check it before deleting the backup.
+    case completedMove(source: String)
+    /// A move was cancelled or undone: the folder is at `source`, as before. `copyLeftOnDrive` names a drive copy that
+    /// may remain (the drive was not mounted, the copy is used by a saved relocation, or it could not be removed).
+    case rolledBack(source: String, copyLeftOnDrive: String?)
+    /// A move back was cancelled: the folder is still on the drive named `driveName`, linked from `source`.
+    case restoreRolledBack(source: String, driveName: String)
+    /// A move back finished: the folder is at `source`; the drive copy at `driveCopy` stays until it is deleted.
+    case restoreFinished(source: String, driveCopy: String)
+    /// A repair was cancelled or undone: the folder is at `source`, as before.
+    case repairRolledBack(source: String)
+    /// A repair finished. `leftover` names the merged folder when it could not be removed.
+    case repairFinished(source: String, leftover: String?)
+    /// Nothing was changed: recovery needs the drive. The journal is kept, so recovery runs again.
+    case connectDrive(name: String, source: String)
+    /// Nothing was deleted and these paths need the user's attention. The journal is kept, except after a repair whose
+    /// source folder is intact, where only a leftover tombstone is named.
+    case manualAttention(paths: [String])
+}
+
 /// What recovery reads before acting on a journal entry.
 private struct Interrupted {
     let entry: JournalEntry
@@ -578,6 +578,11 @@ private struct Interrupted {
     /// S is a link that leads nowhere.
     var sourceDangles: Bool { Files.kind(source) == .link && Files.kind(source, followingLinks: true) == .missing }
 
+    /// S is a link to D as journaled.
+    var sourceLinksToJournaledDest: Bool {
+        Files.linkTarget(source).map { Files.comparable($0) == Files.comparable(journaledDest) } ?? false
+    }
+
     /// S is a link to the drive folder: to D on the mounted drive, or to D as journaled.
     var sourceLinksToDest: Bool {
         guard let target = Files.linkTarget(source).map(Files.comparable) else { return false }
@@ -587,10 +592,10 @@ private struct Interrupted {
 
 extension Relocator {
     /// Finishes or rolls back an operation the app was killed in, deciding from the file system with the journal phase
-    /// as a hint. Never deletes the entry's `preservedPath`. Returns a one-line message for the user, or nil when
-    /// nothing was in flight. The journal stays, with a message naming the paths, whenever the state is not one the
-    /// rules recognise or a step needs a drive that is not mounted.
-    public func recoverInterrupted(drives: [Drive]) async throws -> String? {
+    /// as a hint. Never deletes the entry's `preservedPath`. Returns what it did, or nil when nothing was in flight.
+    /// The journal stays (`manualAttention` or `connectDrive`) whenever the state is not one the rules recognise or a
+    /// step needs a drive that is not mounted.
+    public func recoverInterrupted(drives: [Drive]) async throws -> RecoveryOutcome? {
         guard let entry = try await journal.current() else { return nil }
         let record = try await store.all().first { $0.id == entry.relocationId }
         let drive = drives.first { $0.volumeUUID == entry.driveVolumeUUID && connectedMount($0) != nil }
@@ -619,18 +624,23 @@ extension Relocator {
 
     // MARK: Relocate entries
 
-    private func recoverRelocate(_ s: Interrupted) async throws -> String {
+    private func recoverRelocate(_ s: Interrupted) async throws -> RecoveryOutcome {
         let backup = Files.backupURL(for: s.source)
-        let name = display(s.source)
+        let name = path(s.source)
         let sourceKind = Files.kind(s.source), backupKind = Files.kind(backup)
-        let manual = "Headroom could not recover an interrupted move of \(name). Check \(name), \(display(backup)) and "
-            + "\(display(s.journaledDest)) before changing anything."
+        let manual = RecoveryOutcome.manualAttention(paths: [name, path(backup), path(s.journaledDest)])
 
         // 1. The source is intact: discard the copy.
         if sourceKind == .directory && backupKind == .missing {
             let left = await discardDriveCopy(s, backup: backup)
             try await journal.clear()
-            return "Headroom cancelled an interrupted move of \(name). The folder is unchanged." + leftoverNote(left)
+            return .rolledBack(source: name, copyLeftOnDrive: left)
+        }
+
+        // Ruling 19: linked to the journaled drive folder while the drive is away. The move may be complete, so nothing
+        // changes until the drive is back.
+        if sourceKind == .link && s.sourceLinksToJournaledDest && s.drive == nil {
+            return .connectDrive(name: s.driveName, source: name)
         }
 
         // 2. Moved and linked: keep everything and let the user confirm or undo.
@@ -641,10 +651,11 @@ extension Relocator {
                 if let drive = s.drive, let mount = connectedMount(drive) { try? await writeMarker(drive: drive, mount: mount) }
             }
             try await journal.clear()
-            return "Headroom finished an interrupted move of \(name). Check it before deleting the backup."
+            return .completedMove(source: name)
         }
 
-        // 3. The source was renamed but is not linked to the copy: put it back.
+        // 3. The source was renamed but is not linked to the copy (the link leads elsewhere, or the drive is mounted and
+        // the copy is missing): put it back.
         if backupKind == .directory && (sourceKind == .missing || sourceKind == .link) {
             let pathGuard = try await recoveryGuard(s)
             let oldLink = try? FileManager.default.destinationOfSymbolicLink(atPath: s.source.path(percentEncoded: false))
@@ -658,7 +669,7 @@ extension Relocator {
                 try rename(backup, s.source)
             } catch {
                 Self.log.error("Recovery could not rename the backup back: \(String(describing: error), privacy: .private)")
-                if let oldLink, Files.kind(s.source) == .missing {
+                if let oldLink, Files.kind(s.source) == .missing, (try? pathGuard.check(s.source, for: .link, within: s.source)) != nil {
                     try? FileManager.default.createSymbolicLink(atPath: s.source.path(percentEncoded: false), withDestinationPath: oldLink)
                 }
                 return manual
@@ -670,7 +681,7 @@ extension Relocator {
                 if let drive = s.drive, let mount = connectedMount(drive) { try? await writeMarker(drive: drive, mount: mount) }
             }
             try await journal.clear()
-            return "Headroom undid an interrupted move of \(name). The folder is back in place." + leftoverNote(left)
+            return .rolledBack(source: name, copyLeftOnDrive: left)
         }
 
         // 4. Source and backup both missing, or a state the rules do not cover: delete nothing.
@@ -681,7 +692,7 @@ extension Relocator {
     /// does not overlap the source or its backup, and no saved relocation on the drive uses it. Returns the path of a
     /// copy that may remain on the drive.
     private func discardDriveCopy(_ s: Interrupted, backup: URL) async -> String? {
-        guard let dest = s.dest else { return display(s.journaledDest) }
+        guard let dest = s.dest else { return path(s.journaledDest) }
         guard Files.kind(dest) != .missing else { return nil }
         let created = s.entry.createdPath
         let d = Files.comparable(dest)
@@ -692,13 +703,13 @@ extension Relocator {
               let stored = try? await store.all(),
               !stored.contains(where: { $0.driveVolumeUUID == drive.volumeUUID && Relocation.isValidDestinationPath($0.destinationPath)
                                         && overlaps(Files.destination(mount, $0.destinationPath)) })
-        else { return display(dest) }
+        else { return path(dest) }
         do {
             try Files.removeIfPresent(dest, guard: try await recoveryGuard(s))
             return nil
         } catch {
             Self.log.error("Recovery could not remove \(dest.path(percentEncoded: false), privacy: .private): \(String(describing: error), privacy: .private)")
-            return display(dest)
+            return path(dest)
         }
     }
 
@@ -728,13 +739,12 @@ extension Relocator {
 
     // MARK: Restore entries
 
-    private func recoverRestore(_ s: Interrupted) async throws -> String {
+    private func recoverRestore(_ s: Interrupted) async throws -> RecoveryOutcome {
         let copy = Files.restoreCopyURL(for: s.source)
-        let name = display(s.source)
-        let manual = "Headroom could not recover an interrupted move back of \(name). Check \(name), \(display(copy)) and "
-            + "\(display(s.journaledDest)) before changing anything."
-        let cancelled = "Headroom cancelled an interrupted move back of \(name). It is still on \(s.driveName)."
-        let finished = "Headroom finished moving \(name) back. The copy on \(s.driveName) stays until you delete it."
+        let name = path(s.source)
+        let manual = RecoveryOutcome.manualAttention(paths: [name, path(copy), path(s.journaledDest)])
+        let cancelled = RecoveryOutcome.restoreRolledBack(source: name, driveName: s.driveName)
+        let finished = RecoveryOutcome.restoreFinished(source: name, driveCopy: path(s.dest ?? s.journaledDest))
         // R is what recovery may delete: it must be the entry's createdPath and must not overlap the drive copy.
         let c = Files.comparable(copy), preserved = Files.comparable(Files.plain(URL(filePath: s.entry.preservedPath)))
         guard c == Files.comparable(Files.plain(URL(filePath: s.entry.createdPath))),
@@ -774,7 +784,7 @@ extension Relocator {
                 return finished
             }
             guard let dest = s.dest else {
-                return s.drive == nil ? "Connect \(s.driveName) to finish recovering the interrupted move back of \(name)." : manual
+                return s.drive == nil ? .connectDrive(name: s.driveName, source: name) : manual
             }
             // The copy may be partial, but it may also be the only one left when the drive copy is gone.
             guard s.destPresent else { return manual }
@@ -809,19 +819,19 @@ extension Relocator {
 
     // MARK: Repair entries
 
-    private func recoverRepair(_ s: Interrupted) async throws -> String {
+    private func recoverRepair(_ s: Interrupted) async throws -> RecoveryOutcome {
         let tombstone = Files.repairTombstoneURL(for: s.source)
-        let name = display(s.source)
-        let manual = "Headroom could not recover an interrupted repair of \(name). Check \(name), \(display(tombstone)) and "
-            + "\(display(s.journaledDest)) before changing anything."
-        let stopped = "Headroom stopped an interrupted repair of \(name). The folder is unchanged."
-        let finished = "Headroom finished an interrupted repair of \(name)."
+        let name = path(s.source)
+        let manual = RecoveryOutcome.manualAttention(paths: [name, path(tombstone), path(s.journaledDest)])
+        let stopped = RecoveryOutcome.repairRolledBack(source: name)
         let sourceKind = Files.kind(s.source), tombstoneKind = Files.kind(tombstone)
+        // A killed merge may have left temporary files in the drive copy; they hold nothing that is not elsewhere.
+        await removeMergeTemporaries(s)
 
-        // Nothing was removed.
+        // Nothing was removed. A tombstone next to the folder is not Headroom's to judge: name it.
         if sourceKind == .directory {
             try await journal.clear()
-            return stopped
+            return tombstoneKind == .missing ? stopped : .manualAttention(paths: [path(tombstone)])
         }
         // Stopped between renaming the folder and linking: put the folder back.
         if sourceKind == .missing && tombstoneKind == .directory {
@@ -840,18 +850,16 @@ extension Relocator {
         if sourceKind == .link && s.sourceLinksToDest {
             guard tombstoneKind != .missing else {
                 try await journal.clear()
-                return finished
+                return .repairFinished(source: name, leftover: nil)
             }
-            guard let dest = s.dest else {
-                return s.drive == nil ? "Connect \(s.driveName) to finish recovering the interrupted repair of \(name)." : manual
-            }
+            guard let dest = s.dest else { return s.drive == nil ? .connectDrive(name: s.driveName, source: name) : manual }
             guard tombstoneKind == .directory, s.destPresent, (try? FolderMerger.verify(tombstone, mergedInto: dest)) != nil else {
                 return manual
             }
             var left: String?
-            do { try Files.removeIfPresent(tombstone, guard: try await recoveryGuard(s)) } catch { left = display(tombstone) }
+            do { try Files.removeIfPresent(tombstone, guard: try await recoveryGuard(s)) } catch { left = path(tombstone) }
             try await journal.clear()
-            return finished + (left.map { " Some of \($0) could not be removed." } ?? "")
+            return .repairFinished(source: name, leftover: left)
         }
         return manual
     }
@@ -866,13 +874,19 @@ extension Relocator {
         return PathGuard(home: paths.home, driveZones: zones)
     }
 
-    /// `~/…` for a path inside home, the full path otherwise.
-    private func display(_ url: URL) -> String {
-        let p = Files.plain(url).path(percentEncoded: false), h = Files.plain(paths.home).path(percentEncoded: false)
-        return p.hasPrefix(h + "/") ? "~" + p.dropFirst(h.count) : p
-    }
+    private func path(_ url: URL) -> String { Files.plain(url).path(percentEncoded: false) }
 
-    private func leftoverNote(_ path: String?) -> String { path.map { " A copy may remain at \($0)." } ?? "" }
+    /// Removes the merge's `.<name>.headroom-repair-<UUID>` files and links from the drive copy, through the guard.
+    private func removeMergeTemporaries(_ s: Interrupted) async {
+        guard let dest = s.dest, s.destPresent, let pathGuard = try? await recoveryGuard(s),
+              let items = try? FileManager.default.subpathsOfDirectory(atPath: dest.path(percentEncoded: false)) else { return }
+        for relative in items where FolderMerger.isTemporaryName(URL(filePath: relative).lastPathComponent) {
+            let url = Files.plain(dest.appending(path: relative, directoryHint: .notDirectory))
+            // The merge never creates a temporary folder, so a folder with such a name is not one.
+            guard Files.kind(url) != .directory, (try? pathGuard.check(url, for: .remove, within: url)) != nil else { continue }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
 }
 
 /// File-system steps of a relocation, shared with `RelocationHealthChecker`. Paths are slash-free so the guard treats a
@@ -953,6 +967,13 @@ enum Files {
     /// `link` is a link whose target is `dest`, compared as the guard compares paths.
     static func linksTo(_ link: URL, _ dest: URL) -> Bool {
         linkTarget(link).map { comparable($0) == comparable(dest) } ?? false
+    }
+
+    /// The size of the item itself (links not followed).
+    static func size(_ url: URL) -> Int64? {
+        var info = stat()
+        guard lstat(url.path(percentEncoded: false), &info) == 0 else { return nil }
+        return info.st_size
     }
 
     /// The modification time of the item itself (links not followed), in whole seconds since 1970.

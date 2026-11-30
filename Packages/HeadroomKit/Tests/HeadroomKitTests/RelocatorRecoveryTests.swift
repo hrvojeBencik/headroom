@@ -160,7 +160,8 @@ func recoversEachPhase(_ phase: JournalPhase) async throws {
 
     let message = try await f.relocator.recoverInterrupted(drives: [f.drive()])
 
-    #expect(message?.contains("~/Projects") == true)
+    #expect(message == (phase == .linked ? .completedMove(source: plainPath(f.source))
+                                         : .rolledBack(source: plainPath(f.source), copyLeftOnDrive: nil)))
     #expect(try await f.journal.current() == nil)
     f.expectPreserved(entry)
     let states = try await f.store.all().map(\.state)
@@ -181,7 +182,7 @@ func recoversEachPhase(_ phase: JournalPhase) async throws {
 
     let message = try await f.relocator.recoverInterrupted(drives: [f.drive()])
 
-    #expect(message == "Headroom cancelled an interrupted move of ~/Projects. The folder is unchanged.")
+    #expect(message == .rolledBack(source: plainPath(f.source), copyLeftOnDrive: nil))
     #expect(kind(f.source) == .folder && f.holdsFiles(f.source))
     #expect(kind(f.dest) == .missing)
     #expect(try await f.journal.current() == nil)
@@ -199,7 +200,7 @@ func recoversEachPhase(_ phase: JournalPhase) async throws {
 
     let message = try await f.relocator.recoverInterrupted(drives: [f.drive()])
 
-    #expect(message?.contains(plainPath(f.dest)) == true)
+    #expect(message == .rolledBack(source: plainPath(f.source), copyLeftOnDrive: plainPath(f.dest)))
     #expect(f.holdsFiles(f.dest))
     #expect(try await f.journal.current() == nil)
     f.expectPreserved(entry)
@@ -214,7 +215,7 @@ func recoversEachPhase(_ phase: JournalPhase) async throws {
 
     let message = try await f.relocator.recoverInterrupted(drives: [f.drive()])
 
-    #expect(message == "Headroom finished an interrupted move of ~/Projects. Check it before deleting the backup.")
+    #expect(message == .completedMove(source: plainPath(f.source)))
     #expect(kind(f.source) == .link && linkTarget(f.source) == plainPath(f.dest))
     #expect(f.holdsFiles(f.backup) && f.holdsFiles(f.dest))
     let all = try await f.store.all()
@@ -263,7 +264,7 @@ func recoversEachPhase(_ phase: JournalPhase) async throws {
 
     let message = try await f.relocator.recoverInterrupted(drives: [f.drive()])
 
-    #expect(message == "Headroom undid an interrupted move of ~/Projects. The folder is back in place.")
+    #expect(message == .rolledBack(source: plainPath(f.source), copyLeftOnDrive: nil))
     #expect(kind(f.source) == .folder && f.holdsFiles(f.source))
     #expect(kind(f.backup) == .missing)
     #expect(kind(f.dest) == .missing)
@@ -272,14 +273,17 @@ func recoversEachPhase(_ phase: JournalPhase) async throws {
     f.expectPreserved(entry)
 }
 
-@Test func driveNotMountedDuringRecoveryLeavesDriveUntouched() async throws {
+@Test func driveNotMountedWithLinkToDriveFolderChangesNothing() async throws {
     let f = Fixture(); defer { f.remove() }
-    // Killed after linking; the drive (mounted at ".../T7") is unplugged before the next launch, so the link dangles.
+    // Killed after linking (and after saving the record); the drive is unplugged before the next launch, so the link
+    // to the journaled drive folder dangles. Ruling 19: wait for the drive.
     let mounted = f.driveRoot.root.appending(path: "T7")
     let dest = mounted.appending(path: "Projects")
     f.fill(f.backup)
     f.fill(dest)
     f.link(f.source, to: dest)
+    let record = f.record(state: .awaitingConfirmation, backup: f.backup)
+    try await f.store.upsert(record)
     let entry = JournalEntry(operation: .relocate, relocationId: f.id, phase: .linked, source: plainPath(f.source),
                              destination: plainPath(dest), driveVolumeUUID: "U1", backup: plainPath(f.backup))
     try await f.journal.begin(entry)
@@ -288,12 +292,32 @@ func recoversEachPhase(_ phase: JournalPhase) async throws {
     try FileManager.default.moveItem(at: mounted, to: offline)
     let driveBefore = try FileManager.default.subpathsOfDirectory(atPath: plainPath(offline)).sorted()
 
-    let message = try #require(try await f.relocator.recoverInterrupted(drives: [f.drive(mounted: false)]))
+    let outcome = try await f.relocator.recoverInterrupted(drives: [f.drive(mounted: false)])
 
+    #expect(outcome == .connectDrive(name: "T7", source: plainPath(f.source)))
+    #expect(kind(f.source) == .link && linkTarget(f.source) == plainPath(dest))
+    #expect(f.holdsFiles(f.backup))
+    #expect(try FileManager.default.subpathsOfDirectory(atPath: plainPath(offline)).sorted() == driveBefore)
+    #expect(try await f.store.all() == [record])
+    #expect(try await f.journal.current() == entry)
+    f.expectPreserved(entry)
+}
+
+@Test func driveNotMountedDuringRecoveryLeavesDriveUntouched() async throws {
+    let f = Fixture(); defer { f.remove() }
+    // The source was renamed, and the link was never made (or leads elsewhere): rule 3 puts the folder back locally.
+    f.fill(f.backup)
+    f.fill(f.dest)
+    f.link(f.source, to: f.home.root.appending(path: "Gone"))
+    let entry = try await f.begin(.relocate, .linked)
+    let driveBefore = try FileManager.default.subpathsOfDirectory(atPath: plainPath(f.driveRoot.root)).sorted()
+
+    let outcome = try await f.relocator.recoverInterrupted(drives: [f.drive(mounted: false)])
+
+    #expect(outcome == .rolledBack(source: plainPath(f.source), copyLeftOnDrive: plainPath(f.dest)))
     #expect(kind(f.source) == .folder && f.holdsFiles(f.source))
     #expect(kind(f.backup) == .missing)
-    #expect(try FileManager.default.subpathsOfDirectory(atPath: plainPath(offline)).sorted() == driveBefore)
-    #expect(message.contains(plainPath(dest)))
+    #expect(try FileManager.default.subpathsOfDirectory(atPath: plainPath(f.driveRoot.root)).sorted() == driveBefore)
     #expect(try await f.journal.current() == nil)
     f.expectPreserved(entry)
 
@@ -302,9 +326,9 @@ func recoversEachPhase(_ phase: JournalPhase) async throws {
     g.fill(g.source)
     g.fill(g.dest)
     _ = try await g.begin(.relocate, .copying)
-    let gMessage = try #require(try await g.relocator.recoverInterrupted(drives: []))
+    let gOutcome = try await g.relocator.recoverInterrupted(drives: [])
     #expect(g.holdsFiles(g.source) && g.holdsFiles(g.dest))
-    #expect(gMessage.contains(plainPath(g.dest)))
+    #expect(gOutcome == .rolledBack(source: plainPath(g.source), copyLeftOnDrive: plainPath(g.dest)))
     #expect(try await g.journal.current() == nil)
 }
 
@@ -315,7 +339,7 @@ func recoversEachPhase(_ phase: JournalPhase) async throws {
 
     let message = try #require(try await f.relocator.recoverInterrupted(drives: [f.drive()]))
 
-    #expect(message.contains("~/Projects") && message.contains("~/.Projects.headroom-backup") && message.contains(plainPath(f.dest)))
+    #expect(message == .manualAttention(paths: [plainPath(f.source), plainPath(f.backup), plainPath(f.dest)]))
     #expect(f.holdsFiles(f.dest))
     #expect(try await f.journal.current() == entry)
 }
@@ -333,7 +357,7 @@ func recoversEachPhase(_ phase: JournalPhase) async throws {
 
     let message = try await f.relocator.recoverInterrupted(drives: [f.drive()])
 
-    #expect(message == "Headroom cancelled an interrupted move back of ~/Projects. It is still on T7.")
+    #expect(message == .restoreRolledBack(source: plainPath(f.source), driveName: "T7"))
     #expect(kind(f.restoreCopy) == .missing)
     #expect(kind(f.source) == .link && linkTarget(f.source) == plainPath(f.dest))
     #expect(try await f.store.all() == [record])
@@ -360,7 +384,7 @@ func recoversEachPhase(_ phase: JournalPhase) async throws {
 
     let message = try await f.relocator.recoverInterrupted(drives: [moved])
 
-    #expect(message == "Headroom cancelled an interrupted move back of ~/Projects. It is still on T7.")
+    #expect(message == .restoreRolledBack(source: plainPath(f.source), driveName: "T7"))
     #expect(kind(f.restoreCopy) == .missing)
     #expect(linkTarget(f.source) == plainPath(oldDest))  // the health check rewrites it
     #expect(f.holdsFiles(dest))
@@ -378,7 +402,7 @@ func restoreRule2VerifiedCopyIsRenamedIntoPlace(_ phase: JournalPhase) async thr
 
     let message = try await f.relocator.recoverInterrupted(drives: [f.drive()])
 
-    #expect(message?.hasPrefix("Headroom finished moving ~/Projects back.") == true)
+    #expect(message == .restoreFinished(source: plainPath(f.source), driveCopy: plainPath(f.dest)))
     #expect(kind(f.source) == .folder && f.holdsFiles(f.source))
     #expect(kind(f.restoreCopy) == .missing)
     #expect(f.holdsFiles(f.dest))  // the drive copy stays until deleteDriveCopy
@@ -398,7 +422,7 @@ func restoreRule2VerifiedCopyIsRenamedIntoPlace(_ phase: JournalPhase) async thr
 
     let message = try await f.relocator.recoverInterrupted(drives: [f.drive()])
 
-    #expect(message == "Headroom cancelled an interrupted move back of ~/Projects. It is still on T7.")
+    #expect(message == .restoreRolledBack(source: plainPath(f.source), driveName: "T7"))
     #expect(kind(f.source) == .link && linkTarget(f.source) == plainPath(f.dest))
     #expect(kind(f.restoreCopy) == .missing)
     #expect(try await f.store.all() == [record])
@@ -416,7 +440,7 @@ func restoreRule2VerifiedCopyIsRenamedIntoPlace(_ phase: JournalPhase) async thr
 
     let message = try #require(try await f.relocator.recoverInterrupted(drives: [f.drive(mounted: false)]))
 
-    #expect(message == "Connect T7 to finish recovering the interrupted move back of ~/Projects.")
+    #expect(message == .connectDrive(name: "T7", source: plainPath(f.source)))
     #expect(kind(f.restoreCopy) == .folder)
     #expect(kind(f.source) == .link)
     #expect(try await f.journal.current() == entry)
@@ -431,7 +455,7 @@ func restoreRule2VerifiedCopyIsRenamedIntoPlace(_ phase: JournalPhase) async thr
 
     let message = try #require(try await f.relocator.recoverInterrupted(drives: [f.drive()]))
 
-    #expect(message.contains("~/Projects.headroom-restore"))
+    #expect(message == .manualAttention(paths: [plainPath(f.source), plainPath(f.restoreCopy), plainPath(f.dest)]))
     #expect(f.holdsFiles(f.restoreCopy))  // possibly the only copy left
     #expect(try await f.journal.current() == entry)
 }
@@ -445,7 +469,7 @@ func restoreRule2VerifiedCopyIsRenamedIntoPlace(_ phase: JournalPhase) async thr
 
     let message = try await f.relocator.recoverInterrupted(drives: [f.drive()])
 
-    #expect(message?.hasPrefix("Headroom finished moving ~/Projects back.") == true)
+    #expect(message == .restoreFinished(source: plainPath(f.source), driveCopy: plainPath(f.dest)))
     #expect(kind(f.source) == .folder && f.holdsFiles(f.source))
     #expect(try await f.store.all().isEmpty)
     #expect(try await f.journal.current() == nil)
@@ -463,7 +487,7 @@ func restoreRule2VerifiedCopyIsRenamedIntoPlace(_ phase: JournalPhase) async thr
 
     let message = try #require(try await f.relocator.recoverInterrupted(drives: [f.drive()]))
 
-    #expect(message.contains("~/Projects") && message.contains("~/Projects.headroom-restore"))
+    #expect(message == .manualAttention(paths: [plainPath(f.source), plainPath(f.restoreCopy), plainPath(f.dest)]))
     #expect(f.holdsFiles(f.source) && f.holdsFiles(f.restoreCopy))
     #expect(try await f.store.all() == [record])
     #expect(try await f.journal.current() == entry)
@@ -480,7 +504,7 @@ func restoreRule2VerifiedCopyIsRenamedIntoPlace(_ phase: JournalPhase) async thr
 
     let message = try await f.relocator.recoverInterrupted(drives: [f.drive()])
 
-    #expect(message == "Headroom stopped an interrupted repair of ~/Projects. The folder is unchanged.")
+    #expect(message == .repairRolledBack(source: plainPath(f.source)))
     #expect(kind(f.source) == .folder && f.holdsFiles(f.source))
     #expect(kind(f.dest.appending(path: "app/main.swift")) == .file)
     #expect(try await f.journal.current() == nil)
@@ -495,7 +519,7 @@ func restoreRule2VerifiedCopyIsRenamedIntoPlace(_ phase: JournalPhase) async thr
 
     let message = try await f.relocator.recoverInterrupted(drives: [f.drive(mounted: false)])
 
-    #expect(message == "Headroom stopped an interrupted repair of ~/Projects. The folder is unchanged.")
+    #expect(message == .repairRolledBack(source: plainPath(f.source)))
     #expect(kind(f.source) == .folder && f.holdsFiles(f.source))
     #expect(kind(f.tombstone) == .missing)
     #expect(f.holdsFiles(f.dest))
@@ -512,7 +536,7 @@ func restoreRule2VerifiedCopyIsRenamedIntoPlace(_ phase: JournalPhase) async thr
 
     let message = try await f.relocator.recoverInterrupted(drives: [f.drive()])
 
-    #expect(message == "Headroom finished an interrupted repair of ~/Projects.")
+    #expect(message == .repairFinished(source: plainPath(f.source), leftover: nil))
     #expect(kind(f.tombstone) == .missing)
     #expect(kind(f.source) == .link && f.holdsFiles(f.source))
     #expect(try await f.journal.current() == nil)
@@ -528,8 +552,44 @@ func restoreRule2VerifiedCopyIsRenamedIntoPlace(_ phase: JournalPhase) async thr
 
     let message = try #require(try await f.relocator.recoverInterrupted(drives: [f.drive()]))
 
-    #expect(message.contains("~/.Projects.headroom-repair-tombstone"))
+    #expect(message == .manualAttention(paths: [plainPath(f.source), plainPath(f.tombstone), plainPath(f.dest)]))
     #expect(f.holdsFiles(f.tombstone))
     #expect(try await f.journal.current() == entry)
+    f.expectPreserved(entry)
+}
+
+// MARK: Fix round 1
+
+@Test func repairRecoveryRemovesMergeTemporariesOnly() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.fill(f.source)
+    f.fill(f.dest, only: ["app/main.swift"])
+    let temp = f.dest.appending(path: "app/.main.swift.headroom-repair-\(UUID().uuidString)")
+    try Data(count: 3).write(to: temp)
+    let lookalike = f.dest.appending(path: "app/.main.swift.headroom-repair-mine")
+    try Data(count: 3).write(to: lookalike)
+    let entry = try await f.begin(.repair, .copying)
+
+    let outcome = try await f.relocator.recoverInterrupted(drives: [f.drive()])
+
+    #expect(outcome == .repairRolledBack(source: plainPath(f.source)))
+    #expect(kind(temp) == .missing)
+    #expect(kind(lookalike) == .file)
+    #expect(kind(f.dest.appending(path: "app/main.swift")) == .file)
+    f.expectPreserved(entry)
+}
+
+@Test func repairRecoveryNamesTombstoneNextToIntactFolder() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.fill(f.source)
+    f.fill(f.tombstone)
+    f.fill(f.dest)
+    let entry = try await f.begin(.repair, .verified)
+
+    let outcome = try await f.relocator.recoverInterrupted(drives: [f.drive()])
+
+    #expect(outcome == .manualAttention(paths: [plainPath(f.tombstone)]))
+    #expect(f.holdsFiles(f.source) && f.holdsFiles(f.tombstone))
+    #expect(try await f.journal.current() == nil)
     f.expectPreserved(entry)
 }
