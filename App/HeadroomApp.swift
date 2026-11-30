@@ -52,10 +52,21 @@ private struct MenuBarLabel: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.hasRelocationWarning ? "Headroom, warning" : "Headroom")
-        .onAppear(perform: openMainWindowIfPending)
+        .onAppear {
+            openMainWindowIfPending()
+            openOnboardingIfPending()
+        }
+        .onChange(of: model.pendingOpenOnboarding) { openOnboardingIfPending() }
         .onReceive(NotificationCenter.default.publisher(for: .headroomOpenMainWindow)) { _ in
             openMainWindowIfPending()
         }
+    }
+
+    private func openOnboardingIfPending() {
+        guard model.pendingOpenOnboarding else { return }
+        model.pendingOpenOnboarding = false
+        showApp()
+        openWindow(id: "onboarding")
     }
 
     private func openMainWindowIfPending() {
@@ -97,6 +108,11 @@ struct HeadroomApp: App {
             }
         }
 
-        Settings { Text("Settings").frame(width: 300, height: 120).tracksWindowPresence() }
+        Window("Welcome to Headroom", id: "onboarding") {
+            OnboardingView().environment(model)
+        }
+        .windowResizability(.contentSize)
+
+        Settings { SettingsView().environment(model) }
     }
 }

@@ -67,6 +67,7 @@ final class AppModel {
     var selection: SidebarItem = .overview
     var settings: AppSettings {
         didSet {
+            services.settingsStore.save(settings)
             // A new threshold starts a fresh policy, armed again, once the value has settled (a Stepper changes
             // it step by step), and is checked right away.
             if settings.lowSpaceThresholdGB != oldValue.lowSpaceThresholdGB {
@@ -91,6 +92,10 @@ final class AppModel {
     var heldCount = 0
     /// A notification click asked for the main window before the menu bar label could open it (cold launch).
     var pendingOpenMainWindow = false
+    /// Same for the onboarding window, set at launch while onboarding is not done.
+    var pendingOpenOnboarding = false
+    /// Why the last login item change failed, shown next to the toggle.
+    var loginItemError: String?
     /// Set when a retry skipped findings that were switched to "Delete permanently" after the confirmation.
     var deleteNotice = false
     @ObservationIgnored private var lastConfirmedDeletes = Set<Finding.ID>()
@@ -168,6 +173,8 @@ final class AppModel {
     func start() {
         guard !didStart else { return }
         didStart = true
+        syncLoginItem()
+        if !settings.onboardingDone { pendingOpenOnboarding = true }
         bootstrapTask = Task { [weak self] in
             await self?.bootstrap()
             self?.startTimers()

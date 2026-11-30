@@ -13,9 +13,6 @@ struct FindingRow: View {
 
     private var runState: CleanItemState? { model.itemStates[finding.id] }
 
-    private static let fullDiskAccessURL = URL(
-        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
-
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Toggle("Include", isOn: Binding(
@@ -64,7 +61,7 @@ struct FindingRow: View {
         case .needsAccess:
             HStack(spacing: 8) {
                 Text("Needs access").foregroundStyle(.secondary)
-                Button("Open Settings…") { NSWorkspace.shared.open(Self.fullDiskAccessURL) }
+                Button("Open Settings…") { NSWorkspace.shared.open(FullDiskAccess.settingsURL) }
             }
         case .toolNotRunning:
             Text("Start \(toolName) to measure").foregroundStyle(.secondary)

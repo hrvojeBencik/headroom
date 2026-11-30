@@ -98,3 +98,15 @@ Use the spare APFS USB stick from Task 19 and throwaway folders only; never your
 - [ ] Click each notification: the main window opens on the right screen (low space on Overview, unplug on Drives), also when the window was closed and the app was only in the menu bar.
 - [ ] With VoiceOver, the menu bar item reads "Headroom", or "Headroom, warning" while the triangle shows.
 - [ ] Eject a drive that holds relocations from Headroom: no "disconnected" notification; unplugging it does post one.
+
+## Task 25
+
+Running `defaults delete io.github.hrvojebencik.headroom settings` resets your own Headroom settings (project folders, thresholds); note them first.
+
+- [ ] After `defaults delete io.github.hrvojebencik.headroom settings`, launching shows the "Welcome to Headroom" window (560 × 420, not resizable) in front, with the Dock icon visible. Done closes it and opens the main window; relaunching does not show it again.
+- [ ] Step 2: "Open System Settings" opens Privacy & Security → Full Disk Access. Turn Headroom on: "Access granted" appears within 2 s and Continue enables. Skip works without access.
+- [ ] Step 3: the Launch at login toggle is off at first. Turning it on adds Headroom under System Settings → General → Login Items; turning it off removes it. Switch it off in System Settings, reopen Settings: the toggle follows.
+- [ ] Settings (⌘,): General, Projects and History tabs. The low space stepper stops at 5 and 200 GB; the stale stepper stops at 7 and 365 days. Quit and relaunch: values persist.
+- [ ] Projects: + then choosing your home folder, `~/Documents` or `~/Library` shows an alert and adds nothing. Choosing a throwaway folder adds it as "~/…". Choosing it again adds nothing. − removes the selected folder.
+- [ ] Changing the stale threshold changes the next scan's project findings (a project 20 days old appears at 7 days, not at 30).
+- [ ] History → Delete history…: the dialog has a red "Delete History" and Cancel; confirming empties the History screen.
