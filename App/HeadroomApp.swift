@@ -1,7 +1,60 @@
 import SwiftUI
+import UserNotifications
 import HeadroomKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate {}
+/// Receives notification clicks. Opening a SwiftUI `Window` needs `openWindow`, which only views have, so the
+/// delegate posts `.headroomOpenMainWindow` and `MenuBarLabel` (always alive in the menu bar) opens the window.
+/// That is reliable even when the main window was never opened or was closed; looking the window up in
+/// `NSApp.windows` is not, because SwiftUI creates it lazily.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    /// Set in `HeadroomApp.init`; the delegate is created before the app's state.
+    static weak var model: AppModel?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }
+    }
+
+    /// Banners also show while Headroom is frontmost.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
+    ) async {
+        let target = response.notification.request.content.userInfo["target"] as? String
+        await MainActor.run {
+            let item = target.flatMap(NotificationTarget.init(rawValue:))?.sidebarItem ?? .overview
+            Self.model?.selection = item
+            showApp()
+            NotificationCenter.default.post(name: .headroomOpenMainWindow, object: nil)
+        }
+    }
+}
+
+/// The menu bar icon, with a warning triangle while a relocation is missing or broken. It also opens the main
+/// window when a notification asks for it.
+private struct MenuBarLabel: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Image(systemName: "internaldrive")
+            if model.hasRelocationWarning {
+                Image(systemName: "exclamationmark.triangle.fill")
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(model.hasRelocationWarning ? "Headroom, warning" : "Headroom")
+        .onReceive(NotificationCenter.default.publisher(for: .headroomOpenMainWindow)) { _ in
+            openWindow(id: "main")
+        }
+    }
+}
 
 @main
 struct HeadroomApp: App {
@@ -11,12 +64,15 @@ struct HeadroomApp: App {
     init() {
         let model = AppModel(services: .live())
         _model = State(initialValue: model)
+        AppDelegate.model = model
         model.start()
     }
 
     var body: some Scene {
-        MenuBarExtra("Headroom", systemImage: "internaldrive") {
+        MenuBarExtra {
             MenuBarPanel().environment(model)
+        } label: {
+            MenuBarLabel().environment(model)
         }
         .menuBarExtraStyle(.window)
 

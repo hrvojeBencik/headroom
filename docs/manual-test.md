@@ -90,3 +90,10 @@ Use the spare APFS USB stick from Task 19 and throwaway folders only; never your
 - [ ] Move the folder again, replace the link with a real folder (`rm ~/HeadroomTestProjects && mkdir ~/HeadroomTestProjects`, add a file): the state becomes Broken and Repair merges the file onto the stick and restores the link.
 - [ ] Gradle target with a daemon running: "Stop Gradle daemons" clears the failure; simulator target with a booted simulator: "Shut down simulators" clears it.
 - [ ] Stop during a copy: the row shows "Stopped", the source is untouched and no copy remains on the stick.
+
+## Task 24
+
+- [ ] Settings: set the low space threshold above the current free space (or lower the free space on a test volume). One "Your disk is almost full" notification appears, with the free space and the startup disk name; it does not repeat on the next 60 s refresh.
+- [ ] Unplug the USB stick that holds a relocation: a "<drive> disconnected" notification appears ("N relocated folders are unavailable until you reconnect it.") and the menu bar icon shows the warning triangle. Replugging clears the triangle within 5 s.
+- [ ] Click each notification: the main window opens on the right screen (low space on Overview, unplug on Drives), also when the window was closed and the app was only in the menu bar.
+- [ ] With VoiceOver, the menu bar item reads "Headroom", or "Headroom, warning" while the triangle shows.

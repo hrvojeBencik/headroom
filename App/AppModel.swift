@@ -65,9 +65,16 @@ struct EraseInProgress: Error, LocalizedError {
 @MainActor @Observable
 final class AppModel {
     var selection: SidebarItem = .overview
-    var settings: AppSettings
+    var settings: AppSettings {
+        didSet {
+            // A new threshold starts a fresh policy, armed again.
+            if settings.lowSpaceThresholdGB != oldValue.lowSpaceThresholdGB {
+                lowSpacePolicy = LowSpaceAlertPolicy(thresholdGB: settings.lowSpaceThresholdGB)
+            }
+        }
+    }
     var internalDisk: DiskStatus?
-    /// The startup volume's name, read once in `bootstrap()`.
+    /// The startup volume's name, read once in `init`.
     var internalDiskName = "Macintosh HD"
     var findings: [Finding] = []
     var scanState: ScanState = .idle
@@ -116,6 +123,7 @@ final class AppModel {
     var relocationAlert: String?
 
     @ObservationIgnored var services: AppServices
+    @ObservationIgnored private var lowSpacePolicy: LowSpaceAlertPolicy
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var cleanTask: Task<Void, Never>?
     @ObservationIgnored private var timerTask: Task<Void, Never>?
@@ -134,7 +142,13 @@ final class AppModel {
 
     init(services: AppServices) {
         self.services = services
-        self.settings = services.settingsStore.load(home: services.home)
+        let settings = services.settingsStore.load(home: services.home)
+        self.settings = settings
+        self.lowSpacePolicy = LowSpaceAlertPolicy(thresholdGB: settings.lowSpaceThresholdGB)
+        // Read before the first disk check, so a low space notification at launch names the disk.
+        if let name = try? URL(filePath: "/").resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName {
+            internalDiskName = name
+        }
         refreshDiskStatus()
     }
 
@@ -169,9 +183,6 @@ final class AppModel {
     func bootstrap() async {
         guard !didBootstrap else { return }
         didBootstrap = true
-        if let name = try? URL(filePath: "/").resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName {
-            internalDiskName = name
-        }
         let environment = await ShellEnvironment.load(home: services.home)
         services = .live(environment: environment, home: services.home)
         rulesCache = nil
@@ -425,13 +436,33 @@ final class AppModel {
     private func startDriveMonitoring(_ events: AsyncStream<DriveEvent>) {
         guard driveTask == nil else { return }
         driveTask = Task { [weak self] in
-            for await _ in events {
+            for await event in events {
                 if Task.isCancelled { return }
+                // The unplugged drive's name comes from the list as it was before the reload.
+                let unplugged = self?.unpluggedDriveName(for: event)
                 await self?.reloadDrives()
+                if let unplugged { self?.notifyUnplugged(volumeUUID: unplugged.uuid, knownName: unplugged.name) }
                 self?.refreshDiskStatus()
                 await self?.runHealthCheck()
             }
         }
+    }
+
+    private func unpluggedDriveName(for event: DriveEvent) -> (uuid: String, name: String?)? {
+        guard case .unmounted(let uuid) = event else { return nil }
+        return (uuid, drives.first { $0.volumeUUID == uuid }?.name)
+    }
+
+    /// Posts the unplug notification when the drive holds relocated folders.
+    private func notifyUnplugged(volumeUUID: String, knownName: String?) {
+        let affected = relocations.filter { $0.driveVolumeUUID == volumeUUID }
+        guard let first = affected.first else { return }
+        let name = knownName ?? first.driveName
+        let count = affected.count
+        let body = count == 1
+            ? String(localized: "1 relocated folder is unavailable until you reconnect it.")
+            : String(localized: "\(count) relocated folders are unavailable until you reconnect it.")
+        Notifications.shared.post(title: String(localized: "\(name) disconnected"), body: body, target: .drives)
     }
 
     func reloadDrives() async {
@@ -517,6 +548,12 @@ final class AppModel {
         guard let free = space.freeBytes(at: home), let total = space.totalBytes(at: home) else { return }
         let status = DiskStatus(freeBytes: free, totalBytes: total)
         if internalDisk != status { internalDisk = status }
+        if lowSpacePolicy.shouldAlert(freeBytes: free) {
+            let left = free.formatted(.byteCount(style: .file))
+            Notifications.shared.post(
+                title: String(localized: "Your disk is almost full"),
+                body: String(localized: "\(left) left on \(internalDiskName)."), target: .overview)
+        }
     }
 
     func startTimers() {

@@ -45,6 +45,9 @@ extension AppModel {
     /// Relocations in Drive missing, Destination missing or Broken.
     var relocationWarnings: [Relocation] { relocations.filter { $0.state.isWarning } }
 
+    /// True while any relocation is Drive missing, Destination missing or Broken: the menu bar icon shows a warning.
+    var hasRelocationWarning: Bool { relocations.contains { $0.state.isWarning } }
+
     /// The relocation's drive when it is mounted.
     func connectedDrive(for relocation: Relocation) -> Drive? {
         drives.first { $0.volumeUUID == relocation.driveVolumeUUID && $0.mountPath != nil }
