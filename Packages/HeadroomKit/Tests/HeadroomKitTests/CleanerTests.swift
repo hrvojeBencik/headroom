@@ -622,14 +622,25 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
         f.home.link("Library/Developer/Xcode/DerivedData/A", to: precious.deletingLastPathComponent())
         let run = try #require(finishedRun(await f.clean([finding])))
         let item = try #require(run.items.first)
-        if item.result == .removed {
-            // Removed as a link only.
-            #expect(f.remover.calls == [.delete(finding.path!)])
-        } else {
-            #expect(item.result == .failed)
-            #expect(f.remover.calls.isEmpty)
-        }
+        #expect(item.result == .skipped && item.error == "Changed since scan")
+        #expect(f.remover.calls.isEmpty)
         #expect(exists(precious))
+    }
+
+    @Test func findingRelocatedSinceScanIsSkippedAndTheDriveCopySurvives() async throws {
+        let f = Fixture(); defer { f.home.remove() }
+        let drive = TempHome(); defer { drive.remove() }
+        let copy = drive.file("Headroom/A/data.bin", bytes: 10)
+        let finding = f.cache("A", action: .delete)
+        // A relocation moved the folder to the drive and left a link in its place.
+        try FileManager.default.removeItem(at: finding.path!)
+        f.home.link(".cache/A", to: copy.deletingLastPathComponent())
+        let trashed = f.cache("B")
+        let run = try #require(finishedRun(await f.clean([finding, trashed])))
+        #expect(run.items.map(\.result) == [.skipped, .removed])
+        #expect(run.items.first?.error == "Changed since scan")
+        #expect(f.remover.calls == [.trash(trashed.path!)])
+        #expect(exists(copy) && Files.kind(finding.path!) == .link)
     }
 
     @Test func measuredIgnoresAReadingFromAnotherVolume() async throws {

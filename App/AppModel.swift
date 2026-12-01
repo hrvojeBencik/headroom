@@ -240,6 +240,14 @@ final class AppModel {
         scanState = .idle
     }
 
+    /// Drops the scan's findings and stops a running scan. Called after every relocation operation.
+    func discardScanResults() {
+        guard !isCleaning else { return }
+        cancelScan()
+        findings = []
+        itemStates = [:]
+    }
+
     private func apply(_ event: ScanEvent) {
         switch event {
         case .groupStarted:

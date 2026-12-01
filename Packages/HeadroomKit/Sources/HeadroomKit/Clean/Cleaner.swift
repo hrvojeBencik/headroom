@@ -173,6 +173,9 @@ private struct Work: Sendable {
         guard let location = finding.location else { return record(finding, .failed, "No location") }
         guard finding.action != .run else { return record(finding, .failed, "Invalid action") }
         if Self.isGone(path) { return record(finding, .skipped, "Already gone") }
+        // The scanner never offers a final link (Ruling 8), so a link here appeared after the scan, for example a
+        // relocation that moved the folder to a drive. Never remove it.
+        if Files.kind(path) == .link { return record(finding, .skipped, "Changed since scan") }
         do {
             // Checked immediately before removal. The checked path itself is removed, never the resolved form,
             // so a link is removed as a link.

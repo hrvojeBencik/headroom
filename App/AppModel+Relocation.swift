@@ -167,6 +167,8 @@ extension AppModel {
             await self.startupTask?.value
             await self.healthTask?.value
             await body()
+            // The move changed folders the last scan saw: its rows are stale and must not be cleaned.
+            self.discardScanResults()
             await self.reloadRelocations()
             self.relocationActivity = nil
             self.isRelocationBusy = false
