@@ -19,20 +19,28 @@ milestones:
     target: 2026-12-14
   - id: M4
     title: Show, erase and eject external drives
-    status: active
+    status: done
+    done: 2026-11-29
     target: 2026-12-16
   - id: M5
     title: Move projects and tool caches to the SSD and back
-    status: planned
+    status: done
+    done: 2026-12-01
     target: 2026-12-22
   - id: M6
     title: Warn about low space and missing drives, and onboard new users
-    status: planned
+    status: done
+    done: 2026-12-01
     target: 2026-12-24
   - id: M7
     title: Ship signed, notarized releases on GitHub and Homebrew
-    status: planned
+    status: done
+    done: 2026-12-01
     target: 2026-12-28
+  - id: M8
+    title: Harden v1.1 from the final review follow-ups
+    status: planned
+    target: 2026-12-08
 tasks:
   - id: T001
     milestone: M1
@@ -133,55 +141,112 @@ tasks:
   - id: T017
     milestone: M4
     title: Build the drive model, monitor and diskutil parsing
-    status: in_progress
+    status: done
+    done: 2026-11-26
     estimate_h: 3
   - id: T018
     milestone: M4
     title: Build the drive eraser and eject
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 2
   - id: T019
     milestone: M4
     title: Build the drives screen, erase sheet and drive cards
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 3
   - id: T020
     milestone: M5
     title: Add relocation targets, model, store and journal
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 2
   - id: T021
     milestone: M5
     title: Build the relocator for relocate, undo and restore
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 5
   - id: T022
     milestone: M5
     title: Add relocation health, link rewrite, repair and crash recovery
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 4
   - id: T023
     milestone: M5
     title: Build the move folder sheet and relocation UI
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 5
   - id: T024
     milestone: M6
     title: Add notifications, the low space policy and the warning badge
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 2
   - id: T025
     milestone: M6
     title: Build onboarding and settings
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 3
   - id: T026
     milestone: M7
     title: Add CI, README, license and the manual test checklist
-    status: todo
+    status: done
+    done: 2026-11-26
     estimate_h: 2
   - id: T027
     milestone: M7
     title: Build the signed release pipeline and cask template
+    status: done
+    done: 2026-11-26
+    estimate_h: 3
+  - id: T028
+    milestone: M8
+    title: Make Stop and Quit honour its 90 second limit
+    status: todo
+    estimate_h: 2
+  - id: T029
+    milestone: M8
+    title: Re-run crash recovery when a drive mounts while the journal holds an entry
+    status: todo
+    estimate_h: 2
+  - id: T030
+    milestone: M8
+    title: Re-check drive identity before deleting a drive copy, undo copy removal
+      and recovery discard
+    status: todo
+    estimate_h: 2
+  - id: T031
+    milestone: M8
+    title: Move volume capacity reads and drive realpath calls off the main actor
+    status: todo
+    estimate_h: 2
+  - id: T032
+    milestone: M8
+    title: Offer Undo finish when an undo was interrupted after the rename back
+    status: todo
+    estimate_h: 2
+  - id: T033
+    milestone: M8
+    title: Design and add the app icon
     status: todo
     estimate_h: 3
+  - id: T034
+    milestone: M8
+    title: Add decodeIfPresent to AppSettings before adding new fields
+    status: todo
+    estimate_h: 1
+  - id: T035
+    milestone: M8
+    title: Harden CI with concurrency, permissions and no auto update
+    status: todo
+    estimate_h: 1
+  - id: T036
+    milestone: M8
+    title: Notarize and staple the app inside the DMG and log notarization failures
+    status: todo
+    estimate_h: 2
