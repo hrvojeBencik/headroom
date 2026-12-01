@@ -150,3 +150,16 @@ enum Files {
         path.count >= root.count && zip(path, root).allSatisfy(==)
     }
 }
+
+/// Names of the working folders Headroom creates beside user folders and inside drive copies (Ruling 24): the
+/// relocation backup, the backup being deleted, the repair tombstone, the restore copy and repair's temporary names.
+/// Scanning never offers them for cleaning; they belong to a relocation.
+enum HeadroomArtifacts {
+    static let patterns = [".*.headroom-backup", ".*.headroom-deleting", ".*.headroom-repair-tombstone",
+                           "*.headroom-restore", ".*.headroom-repair-*"]
+
+    /// `name` (one path component) matches one of `patterns`.
+    static func isHeadroomArtifact(name: String) -> Bool {
+        patterns.contains { fnmatch($0, name, 0) == 0 }
+    }
+}

@@ -55,6 +55,29 @@ private func run(_ f: ProjectArtifactFinder, _ home: TempHome, _ roots: [URL]? =
         #expect(f.commandLine == nil && !f.sizeIsUpperBound)
     }
 
+    @Test func projectsInsideHeadroomArtifactsAreSkipped() async {
+        let home = TempHome(); defer { home.remove() }
+        for folder in ["app.headroom-restore", "web.headroom-restore/sub"] {
+            home.file("Projects/\(folder)/package.json", bytes: 10, modified: old)
+            home.file("Projects/\(folder)/node_modules/x/index.js", bytes: 2_000_000, modified: old)
+        }
+        home.file("Projects/kept/package.json", bytes: 10, modified: old)
+        home.file("Projects/kept/node_modules/x/index.js", bytes: 2_000_000, modified: old)
+        let found = await run(finder(), home)
+        #expect(found.map { $0.location!.lastPathComponent } == ["kept"])
+    }
+
+    @Test func headroomArtifactNames() {
+        for name in [".A.headroom-backup", ".A b.headroom-deleting", ".x.headroom-repair-tombstone", "Projects.headroom-restore",
+                     ".headroom-restore", ".n.headroom-repair-0C6E0D1E-2B6A-4C1B-9E55-6C1F0E8A2B3C"] {
+            #expect(HeadroomArtifacts.isHeadroomArtifact(name: name), "\(name)")
+        }
+        for name in ["A.headroom-backup", "Projects", ".headroom-backup-notes", "node_modules", "x.headroom-restore.txt",
+                     "A.headroom-repair-tombstone"] {
+            #expect(!HeadroomArtifacts.isHeadroomArtifact(name: name), "\(name)")
+        }
+    }
+
     @Test func freshProjectIsSkipped() async {
         let home = TempHome(); defer { home.remove() }
         home.file("Projects/app/package.json", bytes: 10, modified: old)

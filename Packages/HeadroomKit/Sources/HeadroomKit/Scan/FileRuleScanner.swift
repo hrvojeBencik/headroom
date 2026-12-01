@@ -112,7 +112,8 @@ public struct FileRuleScanner: Sendable {
                         if !missing { denied.append(base) }
                         continue
                     }
-                    for name in entries.sorted() where fnmatch(part, name, 0) == 0 {
+                    for name in entries.sorted()
+                    where fnmatch(part, name, 0) == 0 && !HeadroomArtifacts.isHeadroomArtifact(name: name) {
                         let path = Self.url(base + [name]).path(percentEncoded: false)
                         if isLast ? Self.isLink(path) : !mayFollow(path) { continue }
                         next.append(base + [name])

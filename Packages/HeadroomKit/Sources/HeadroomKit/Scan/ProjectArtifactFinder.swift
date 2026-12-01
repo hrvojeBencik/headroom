@@ -100,7 +100,7 @@ public struct ProjectArtifactFinder: Sendable {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false)) else { return }
         let nameSet = Set(names)
         if Task.isCancelled { return }
-        for name in names.sorted() {
+        for name in names.sorted() where !HeadroomArtifacts.isHeadroomArtifact(name: name) {
             if Self.artifactNames.contains(name), Self.isDirectory(dir, name) {
                 for kind in ArtifactKind.all where kind.folderName == name && kind.manifests.contains(where: nameSet.contains) {
                     out.append((dir, kind))

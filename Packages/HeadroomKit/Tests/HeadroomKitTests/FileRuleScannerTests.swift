@@ -64,6 +64,26 @@ private func scanner(_ home: TempHome) -> FileRuleScanner {
         #expect(found.map { $0.path!.lastPathComponent } == ["Pixel.avd"])
     }
 
+    @Test func headroomBackupIsNotAnAppCachesFinding() async {
+        let home = TempHome(); defer { home.remove() }
+        home.file("Library/Caches/.CocoaPods.headroom-backup/x.bin", bytes: 2_000_000)
+        home.file("Library/Caches/Other/o.bin", bytes: 2_000_000)
+        let r = rule("general.app-caches", locations: ["~/Library/Caches/*"])
+        #expect(await scanner(home).scan(r).map { $0.path!.lastPathComponent } == ["Other"])
+    }
+
+    @Test func headroomArtifactsAreSkippedAtEveryStarLevel() async {
+        let home = TempHome(); defer { home.remove() }
+        for name in [".A.headroom-backup", ".B.headroom-deleting", ".C.headroom-repair-tombstone", "D.headroom-restore",
+                     ".E.headroom-repair-0C6E0D1E-2B6A-4C1B-9E55-6C1F0E8A2B3C", "Keep"] {
+            home.file("Caches/\(name)/x.bin", bytes: 2_000_000)
+            home.file("Deep/\(name)/inner/x.bin", bytes: 2_000_000)
+        }
+        let r = rule("r", locations: ["~/Caches/*", "~/Deep/*/inner"])
+        let found = await scanner(home).scan(r)
+        #expect(found.map { $0.path!.pathComponents.suffix(2).joined(separator: "/") } == ["Caches/Keep", "Keep/inner"])
+    }
+
     @Test func excludesAreDropped() async {
         let home = TempHome(); defer { home.remove() }
         home.file("Library/Caches/Yarn/y.bin", bytes: 2_000_000)
