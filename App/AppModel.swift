@@ -541,12 +541,11 @@ final class AppModel {
     private func performErase(_ drive: Drive, newName: String) async throws {
         await bootstrapTask?.value
         await reloadRelocations()
-        // Every volume of the drive's physical disk goes with the erase.
-        let volumes = Set(drives.filter { $0.physicalDiskBsdName == drive.physicalDiskBsdName }.map(\.volumeUUID))
-            .union([drive.volumeUUID])
-        let relocationCount = relocations.filter { volumes.contains($0.driveVolumeUUID) }.count
+        // Every volume of the drive's physical disk goes with the erase, mounted or not (Ruling 23):
+        // the eraser reads their UUIDs from diskutil and refuses if any relocation lives there.
         try await services.driveEraser.erase(
-            drive, newName: newName, relocationCount: relocationCount, isInternal: false, isStartup: false)
+            drive, newName: newName, relocationVolumeUUIDs: relocations.map(\.driveVolumeUUID),
+            isInternal: false, isStartup: false)
         await reloadDrives()
         refreshDiskStatus()
     }

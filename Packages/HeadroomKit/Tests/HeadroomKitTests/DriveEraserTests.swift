@@ -351,4 +351,79 @@ private func erase(_ runner: FakeRunner, _ d: Drive = drive(), name: String = "T
         }
         #expect(untouched.calls.isEmpty)
     }
+    // MARK: Relocations on every volume of the disk (Ruling 23)
+
+    /// disk4 holds the mounted T7 (`volumeUUID`) and an unmounted APFS volume.
+    private static let unmountedUUID = "CCCCCCCC-1111-2222-3333-444444444444"
+    private func fullList() -> ProcessResult {
+        plistResult(["AllDisksAndPartitions": [
+            ["DeviceIdentifier": "disk4", "Partitions": [
+                ["DeviceIdentifier": "disk4s2", "VolumeName": "T7", "VolumeUUID": volumeUUID, "MountPoint": "/Volumes/T7"],
+                ["DeviceIdentifier": "disk4s3", "Content": "Apple_APFS"],
+            ]],
+            ["DeviceIdentifier": "disk5", "APFSPhysicalStores": [["DeviceIdentifier": "disk4s3"]], "APFSVolumes": [
+                ["DeviceIdentifier": "disk5s1", "VolumeName": "Hidden", "VolumeUUID": Self.unmountedUUID],
+            ]],
+        ]])
+    }
+
+    private let listCall = FakeRunner.Call(executable: "/usr/sbin/diskutil", arguments: ["list", "-plist"], timeout: .seconds(30))
+
+    @Test func relocationOnUnmountedVolumeOfTheDiskRefusesErase() async {
+        let runner = FakeRunner([fullList()])
+        await #expect(throws: EraseRefusal.holdsRelocations(1)) {
+            try await DriveEraser(runner: runner).erase(drive(), newName: "T7",
+                                                        relocationVolumeUUIDs: [Self.unmountedUUID.lowercased(), "FFFFFFFF-0000-0000-0000-000000000000"],
+                                                        isInternal: false, isStartup: false)
+        }
+        #expect(runner.calls == [listCall])
+    }
+
+    @Test func relocationOnTheDriveItselfCountsEvenIfMissingFromTheList() async {
+        let runner = FakeRunner([plistResult(["AllDisksAndPartitions": [[String: Any]]()])])
+        await #expect(throws: EraseRefusal.holdsRelocations(2)) {
+            try await DriveEraser(runner: runner).erase(drive(), newName: "T7", relocationVolumeUUIDs: [volumeUUID, volumeUUID],
+                                                        isInternal: false, isStartup: false)
+        }
+    }
+
+    @Test func unreadableVolumeListRefusesErase() async {
+        for failing in [ProcessResult(exitCode: 1, stdout: "", stderr: "boom"), ProcessResult(exitCode: 0, stdout: "nope", stderr: "")] {
+            let runner = FakeRunner([failing])
+            await #expect(throws: EraseRefusal.cannotListVolumes) {
+                try await DriveEraser(runner: runner).erase(drive(), newName: "T7", relocationVolumeUUIDs: [],
+                                                            isInternal: false, isStartup: false)
+            }
+            #expect(runner.calls == [listCall])
+        }
+        let throwing = FakeRunner(throwing: .timedOut(seconds: 30))
+        await #expect(throws: EraseRefusal.cannotListVolumes) {
+            try await DriveEraser(runner: throwing).erase(drive(), newName: "T7", relocationVolumeUUIDs: [],
+                                                          isInternal: false, isStartup: false)
+        }
+    }
+
+    @Test func noRelocationsOnTheDiskListsThenVerifiesThenErases() async throws {
+        let runner = FakeRunner([fullList()] + identity() + [ok])
+        try await DriveEraser(runner: runner).erase(drive(), newName: "T7", relocationVolumeUUIDs: ["FFFFFFFF-0000-0000-0000-000000000000"],
+                                                    isInternal: false, isStartup: false)
+        #expect(runner.calls == [listCall] + identityCalls() + [.init(executable: "/usr/sbin/diskutil",
+                                                                      arguments: ["eraseDisk", "APFS", "T7", "GPT", "disk4"],
+                                                                      timeout: .commandTimeout)])
+    }
+
+    @Test func startupInternalAndUnresolvedRefuseWithoutListing() async {
+        let runner = FakeRunner()
+        let eraser = DriveEraser(runner: runner)
+        await #expect(throws: EraseRefusal.startupDisk) {
+            try await eraser.erase(drive(), newName: "T7", relocationVolumeUUIDs: [], isInternal: false, isStartup: true)
+        }
+        await #expect(throws: EraseRefusal.internalDisk) {
+            try await eraser.erase(drive(), newName: "T7", relocationVolumeUUIDs: [], isInternal: true, isStartup: false)
+        }
+        await #expect(throws: EraseRefusal.unresolvedDisk) {
+            try await eraser.erase(drive(resolved: false), newName: "T7", relocationVolumeUUIDs: [], isInternal: false, isStartup: false)
+        }
+        #expect(runner.calls.isEmpty)
+    }
 }

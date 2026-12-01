@@ -8,6 +8,9 @@ public enum EraseRefusal: Error, Equatable {
     /// Right before erasing, the volume no longer sits on `physicalDiskBsdName`, or that disk
     /// is internal, or the check could not be completed. Nothing was erased.
     case driveChanged
+    /// The volumes of the drive's physical disk could not be listed, so relocations on an unmounted
+    /// volume of that disk cannot be ruled out. Nothing was erased.
+    case cannotListVolumes
 }
 
 /// The erase command ran and failed.
@@ -48,11 +51,34 @@ public struct DriveEraser: Sendable {
         ["eraseDisk", "APFS", name, "GPT", physicalDisk]
     }
 
+    /// Erases after counting relocations on every volume of the drive's physical disk, mounted or not
+    /// (Ruling 23). `relocationVolumeUUIDs` are the `driveVolumeUUID`s of all recorded relocations.
+    /// Refuses startup and internal disks first; an invalid or unresolved disk is refused without listing.
+    /// The volume UUIDs come from the full `diskutil list -plist`; when they cannot be read the erase is
+    /// refused with `.cannotListVolumes`.
+    public func erase(_ drive: Drive, newName: String, relocationVolumeUUIDs: [String],
+                      isInternal: Bool, isStartup: Bool) async throws {
+        if isStartup { throw EraseRefusal.startupDisk }
+        if isInternal { throw EraseRefusal.internalDisk }
+        var onDisk: Set<String> = [drive.volumeUUID.uppercased()]
+        if drive.physicalDiskResolved, Self.isPhysicalDisk(drive.physicalDiskBsdName) {
+            guard let listed = await volumeUUIDs(onPhysicalDisk: drive.physicalDiskBsdName) else {
+                throw EraseRefusal.cannotListVolumes
+            }
+            onDisk.formUnion(listed)
+        }
+        let count = relocationVolumeUUIDs.filter { onDisk.contains($0.uppercased()) }.count
+        // An invalid or unresolved disk is refused below before any command runs.
+        try await erase(drive, newName: newName, relocationCount: count, isInternal: isInternal, isStartup: isStartup)
+    }
+
     /// Refuses in order: startup disk, internal disk, drive holding relocations, invalid name, invalid disk,
     /// unresolved disk. Then re-verifies the drive's identity and runs the user-level erase exactly once.
     /// There is no administrator fallback: a password prompt would leave a human-paced gap between
     /// the identity check and the irreversible erase, in which the disk number could be reused.
-    public func erase(_ drive: Drive, newName: String, relocationCount: Int, isInternal: Bool, isStartup: Bool) async throws {
+    /// Internal: the app goes through `erase(_:newName:relocationVolumeUUIDs:isInternal:isStartup:)`,
+    /// which counts relocations on unmounted volumes too.
+    func erase(_ drive: Drive, newName: String, relocationCount: Int, isInternal: Bool, isStartup: Bool) async throws {
         if isStartup { throw EraseRefusal.startupDisk }
         if isInternal { throw EraseRefusal.internalDisk }
         if relocationCount > 0 { throw EraseRefusal.holdsRelocations(relocationCount) }
@@ -103,6 +129,13 @@ public struct DriveEraser: Sendable {
     }
 
     // MARK: Helpers
+
+    /// Volume UUIDs on `disk` from the full `diskutil list -plist`, or nil on any failure.
+    private func volumeUUIDs(onPhysicalDisk disk: String) async -> Set<String>? {
+        guard let result = try? await runner.run(Self.diskutil, ["list", "-plist"], timeout: Self.listTimeout),
+              result.exitCode == 0 else { return nil }
+        return DiskutilParsing.volumeUUIDs(onPhysicalDisk: disk, fromFullListPlist: Data(result.stdout.utf8))
+    }
 
     /// Guards against BSD name reuse: disk numbers are reassigned when drives come and go, so the
     /// recorded `physicalDiskBsdName` may now name a different disk. Asks diskutil where the volume

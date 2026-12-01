@@ -40,10 +40,23 @@ public enum DiskutilParsing {
         var result: [String] = []
         for entry in entries {
             if entry["DeviceIdentifier"] as? String == disk { result += names(entry, "Partitions") }
-            let stores = (entry["APFSPhysicalStores"] as? [[String: Any]] ?? []).compactMap { $0["DeviceIdentifier"] as? String }
-            if stores.contains(where: { $0.wholeMatch(of: /(disk\d+)s\d+/)?.1 == Substring(disk) }) {
-                result += names(entry, "APFSVolumes")
-            }
+            if isContainer(entry, onPhysicalDisk: disk) { result += names(entry, "APFSVolumes") }
+        }
+        return result
+    }
+
+    /// Volume UUIDs (uppercased) on one physical disk from the full `diskutil list -plist` output, mounted or not.
+    /// Takes the `VolumeUUID` of the disk's own `Partitions` plus the `APFSVolumes` of every container whose
+    /// `APFSPhysicalStores` name a slice of `disk`. Nil when the listing is unreadable.
+    public static func volumeUUIDs(onPhysicalDisk disk: String, fromFullListPlist data: Data) -> Set<String>? {
+        guard let entries = dictionary(data)?["AllDisksAndPartitions"] as? [[String: Any]] else { return nil }
+        func uuids(_ entry: [String: Any], _ key: String) -> [String] {
+            (entry[key] as? [[String: Any]] ?? []).compactMap { ($0["VolumeUUID"] as? String)?.uppercased() }
+        }
+        var result: Set<String> = []
+        for entry in entries {
+            if entry["DeviceIdentifier"] as? String == disk { result.formUnion(uuids(entry, "Partitions")) }
+            if isContainer(entry, onPhysicalDisk: disk) { result.formUnion(uuids(entry, "APFSVolumes")) }
         }
         return result
     }
@@ -57,6 +70,12 @@ public enum DiskutilParsing {
             return String(app.dropLast(4))
         }
         return components.last
+    }
+
+    /// An APFS container entry whose physical store is a slice of `disk`.
+    private static func isContainer(_ entry: [String: Any], onPhysicalDisk disk: String) -> Bool {
+        let stores = (entry["APFSPhysicalStores"] as? [[String: Any]] ?? []).compactMap { $0["DeviceIdentifier"] as? String }
+        return stores.contains { $0.wholeMatch(of: /(disk\d+)s\d+/)?.1 == Substring(disk) }
     }
 
     private static func dictionary(_ data: Data) -> [String: Any]? {

@@ -41,6 +41,8 @@ enum EraseResult: Equatable {
             String(localized: "Headroom does not erase internal or startup disks.")
         case .invalidDisk:
             String(localized: "This is not an external physical disk.")
+        case .cannotListVolumes:
+            String(localized: "Headroom could not list the drive's volumes, so it cannot rule out relocated folders on it. Nothing was erased.")
         }
     }
 

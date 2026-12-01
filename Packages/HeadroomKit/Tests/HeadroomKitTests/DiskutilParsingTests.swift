@@ -95,4 +95,43 @@ import Foundation
         #expect(DiskutilParsing.volumeNames(onPhysicalDisk: "disk4", fromFullListPlist: Data("nope".utf8)).isEmpty)
         #expect(DiskutilParsing.volumeNames(onPhysicalDisk: "disk4", fromFullListPlist: try plist(["Other": 1])).isEmpty)
     }
+    /// disk4 holds a plain partition and an APFS container (disk5) with one mounted and one unmounted volume.
+    private func listWithUnmountedVolume() throws -> Data {
+        try plist(["AllDisksAndPartitions": [
+            ["DeviceIdentifier": "disk4", "Partitions": [
+                ["DeviceIdentifier": "disk4s1", "VolumeName": "EFI", "VolumeUUID": "0E239BC6-F960-3107-89CF-1C97F78BB46B"],
+                ["DeviceIdentifier": "disk4s2", "VolumeName": "Plain", "VolumeUUID": "aaaaaaaa-1111-2222-3333-444444444444",
+                 "MountPoint": "/Volumes/Plain"],
+                ["DeviceIdentifier": "disk4s3", "Content": "Apple_APFS"],
+            ]],
+            ["DeviceIdentifier": "disk5", "APFSPhysicalStores": [["DeviceIdentifier": "disk4s3"]], "APFSVolumes": [
+                ["DeviceIdentifier": "disk5s1", "VolumeName": "T7", "VolumeUUID": "BBBBBBBB-1111-2222-3333-444444444444",
+                 "MountPoint": "/Volumes/T7"],
+                ["DeviceIdentifier": "disk5s2", "VolumeName": "Hidden", "VolumeUUID": "CCCCCCCC-1111-2222-3333-444444444444"],
+            ]],
+            ["DeviceIdentifier": "disk6", "APFSPhysicalStores": [["DeviceIdentifier": "disk9s2"]], "APFSVolumes": [
+                ["DeviceIdentifier": "disk6s1", "VolumeName": "Other", "VolumeUUID": "DDDDDDDD-1111-2222-3333-444444444444"],
+            ]],
+            ["DeviceIdentifier": "disk44", "Partitions": [
+                ["DeviceIdentifier": "disk44s1", "VolumeName": "Prefix", "VolumeUUID": "EEEEEEEE-1111-2222-3333-444444444444"],
+            ]],
+        ]])
+    }
+
+    @Test func volumeUUIDsIncludeUnmountedVolumesOfTheDisk() throws {
+        let uuids = DiskutilParsing.volumeUUIDs(onPhysicalDisk: "disk4", fromFullListPlist: try listWithUnmountedVolume())
+        #expect(uuids == ["0E239BC6-F960-3107-89CF-1C97F78BB46B", "AAAAAAAA-1111-2222-3333-444444444444",
+                          "BBBBBBBB-1111-2222-3333-444444444444", "CCCCCCCC-1111-2222-3333-444444444444"])
+    }
+
+    @Test func volumeUUIDsFromCapturedAPFSImage() throws {
+        let data = try fixture("diskutil-list-apfs-image")
+        #expect(DiskutilParsing.volumeUUIDs(onPhysicalDisk: "disk46", fromFullListPlist: data) == ["B986BDC7-3CE1-40B1-8C85-C8808B378C06"])
+        #expect(DiskutilParsing.volumeUUIDs(onPhysicalDisk: "disk4", fromFullListPlist: data) == [])
+    }
+
+    @Test func volumeUUIDsUnreadableGivesNil() throws {
+        #expect(DiskutilParsing.volumeUUIDs(onPhysicalDisk: "disk4", fromFullListPlist: Data("nope".utf8)) == nil)
+        #expect(DiskutilParsing.volumeUUIDs(onPhysicalDisk: "disk4", fromFullListPlist: try plist(["Other": 1])) == nil)
+    }
 }
