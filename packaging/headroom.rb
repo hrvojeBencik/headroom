@@ -9,7 +9,7 @@ cask "headroom" do
   desc "Menu bar app that cleans developer data and moves folders to an SSD"
   homepage "https://github.com/hrvojeBencik/headroom"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "Headroom.app"
 
