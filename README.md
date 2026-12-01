@@ -1,5 +1,8 @@
 # Headroom
 
+[![Latest release](https://img.shields.io/github/v/release/hrvojeBencik/headroom)](https://github.com/hrvojeBencik/headroom/releases/latest) ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black?logo=apple) ![Swift](https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+
 Headroom is a native macOS menu bar app for developers. It finds the caches, build products and tool data that pile up on your startup disk, lets you review every item, then cleans only what you checked. It can also move big folders (DerivedData, simulators, SDKs, project folders) to an external drive and leave a link behind, so your tools keep working while the disk frees up. The app makes no network requests and collects no telemetry.
 
 Headroom is free and open source under the MIT license. It is not affiliated with Apple.
