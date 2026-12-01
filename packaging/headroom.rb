@@ -13,6 +13,8 @@ cask "headroom" do
 
   app "Headroom.app"
 
+  uninstall quit: "io.github.hrvojebencik.headroom"
+
   zap trash: [
     "~/Library/Application Support/Headroom",
     "~/Library/Preferences/io.github.hrvojebencik.headroom.plist",

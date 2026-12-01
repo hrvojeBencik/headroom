@@ -98,7 +98,7 @@ headroom/
 |---|---|---|---|
 | DiskArbitration | Drive list, mount and unmount events, eject | none | Drives screen shows an error and a Retry button |
 | `diskutil` | Erase as APFS, drive details | none | Erase sheet shows the `diskutil` error text |
-| `ditto` | Copying for relocation, restore and repair | none | Operation stops, partial copy is deleted, source stays untouched |
+| `ditto` | Copying for relocation and restore, into a destination folder created exclusively for the copy | none | Operation stops, partial copy is deleted, source stays untouched |
 | Developer tool CLIs | Command rules | none | Finding is marked failed with the command's error output |
 | System Settings URL | Opening the Full Disk Access pane | none | Onboarding shows the manual path in text |
 | GitHub Actions | CI and release builds | repository secrets | Release is not published |
@@ -109,6 +109,7 @@ headroom/
 - For other formats, the physical disk is the volume's whole disk from DiskArbitration.
 - Erase and Eject always act on the physical disk, stored as `physicalDiskBsdName`.
 - Erase runs `diskutil eraseDisk APFS <name> GPT <physicalDiskBsdName>` as the user.
+- Repair does not use `ditto`: it copies each missing or older file and link with `FileManager.copyItem` to a temporary `.<name>.headroom-repair-<UUID>` name beside its target, then renames it into place.
 
 ## State management
 - `AppModel` is the single global `@Observable` object, created in `HeadroomApp` and passed through the environment.
@@ -135,17 +136,17 @@ headroom/
 
 ## Security
 - The app runs as the logged-in user and holds no persistent elevated privileges.
-- The only privileged action is Erase, through the macOS administrator dialog, one call per erase.
+- There is no administrator fallback: when macOS refuses an erase, Headroom points to Disk Utility.
 - `PathGuard` checks every path immediately before trash, delete, copy, rename or link creation.
 - `PathGuard` resolves every path, including its allowed zones, with `realpath(3)`.
 - `PathGuard` compares resolved path components, not string prefixes.
 - `realpath(3)` keeps `/private` in temporary paths, so tests with a fake home in a temp folder compare correctly.
-- `PathGuard` is constructed with the home folder, the rule locations, and the active relocations, so tests inject fakes.
+- `PathGuard` is constructed with the home folder and its drive zones (each mounted drive's `Headroom` folder, the relocation destinations and project roots on drives), so tests inject fakes. A removal passes the rule's location with each check.
 - Deletion uses `FileManager.removeItem`, which removes links without following them.
 - Trash uses `FileManager.trashItem`.
 - Commands run through `Process` with an argument array.
 - Exactly two fixed strings go through an interpreter: the login PATH read and the osascript call that asks Finder to empty the Trash.
-- Drive names and folder names from the user are validated: 1 to 255 characters, no `/` and no `:`.
+- Drive names from the user are validated: 1 to 255 characters and at most 255 UTF-8 bytes, no `/`, no `:` and no control characters.
 - The rule catalog is part of the signed app bundle. The app loads no rules from disk or network.
 - The app requests Full Disk Access through the user, and works with reduced coverage without it.
 

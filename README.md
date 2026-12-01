@@ -66,9 +66,12 @@ Folders you can relocate to an external drive (copied to `<drive>/Headroom/<id>`
 
 - Review before removal: nothing is removed unless you checked it in the review list, and quitting a tool first is required where a rule says so.
 - Each item goes to the Trash or is deleted permanently, as you choose per item. Permanent deletes are confirmed in a separate sheet.
-- A path guard checks every removal, copy, rename and link right before it runs. It resolves links, requires the real path to sit inside the rule's location, and always refuses `/`, your home folder, `~/Library`, `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music` and any `.git` folder.
+- A path guard checks every removal, copy, rename and link right before it runs. It resolves links and always refuses `/`, your home folder, `~/Library`, `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music` and any `.git` folder. For a removal it also requires the real path to sit inside the rule's location.
+- Command rules (Docker, Homebrew, pnpm, Go, unavailable simulators) run the tool's own cleanup command. The tool decides what goes, nothing passes through the Trash, and it cannot be undone.
 - Relocation uses verified copies and keeps a hidden backup of the original until you confirm the move.
-- A journal records each relocation step, so after a crash or a quit mid-move the next launch rolls back or completes the half-finished step without losing data.
+- A journal records each relocation step, so after a crash or a quit mid-move the next launch rolls back or completes the half-finished step without losing data. When that needs the drive, or the state is not one it recognises, it changes nothing and asks you to reconnect the drive or check the folders it names.
+- Erase asks you to type the drive's new name, re-checks right before erasing that the volume still sits on the same external disk, and refuses a drive that holds relocated folders on any of its volumes.
+- Eject ejects the whole drive. It is refused while Headroom works on that drive, and names the app that keeps the drive busy.
 
 ## Adding a rule
 

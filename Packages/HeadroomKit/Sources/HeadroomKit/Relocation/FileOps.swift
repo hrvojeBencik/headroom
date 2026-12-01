@@ -1,8 +1,9 @@
 import Darwin
 import Foundation
 
-/// File-system steps of a relocation, shared with `RelocationHealthChecker`. Paths are slash-free so the guard treats a
-/// final link as the link itself.
+/// File-system steps of a relocation, shared with `RelocationHealthChecker`. Paths carry no trailing slash, so the
+/// guard treats a final link as the link itself only when it dangles; a final link that resolves is checked at its
+/// target.
 enum Files {
     enum Kind { case missing, directory, link, other }
 
