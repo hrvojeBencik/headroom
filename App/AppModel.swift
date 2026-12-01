@@ -362,6 +362,23 @@ final class AppModel {
         }
     }
 
+    /// Quit was confirmed while work runs: stops a clean after its current item and a stoppable relocation step, then
+    /// waits until both tasks have ended, including the kit's rollback of a stopped move, for at most `limit`.
+    /// A step that cannot be stopped is left to finish within that time; launch recovery handles anything later.
+    func stopForQuit(limit: Duration = .seconds(90)) async {
+        if isCleaning { stopClean() }
+        if isRelocationBusy { stopRelocationOperation() }
+        let tasks = [cleanTask, operationTask, startupTask].compactMap { $0 }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for task in tasks { await task.value }
+            }
+            group.addTask { try? await Task.sleep(for: limit) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
     /// Closes the summary sheet.
     func dismissSummary() {
         if case .finished = cleanState { cleanState = .idle }

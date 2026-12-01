@@ -15,6 +15,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }
     }
 
+    /// While files are being moved or cleaned, asks before quitting. "Stop and Quit" stops the work, waits (bounded)
+    /// for it to settle, including putting a half-done move back, and only then quits.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model = Self.model, model.isRelocationBusy || model.isCleaning else { return .terminateNow }
+        showApp()
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Headroom is moving or cleaning files. Quit anyway?")
+        alert.informativeText = String(
+            localized: "Stopping finishes the current item and puts a half-done move back first. This can take a minute.")
+        alert.addButton(withTitle: String(localized: "Keep Working"))
+        let stop = alert.addButton(withTitle: String(localized: "Stop and Quit"))
+        stop.hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        Task { @MainActor in
+            await model.stopForQuit()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     /// Banners also show while Headroom is frontmost.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification

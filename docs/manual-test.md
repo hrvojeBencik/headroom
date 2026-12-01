@@ -136,3 +136,11 @@ Running `defaults delete io.github.hrvojebencik.headroom settings` resets your o
 - [ ] Projects: + then choosing your home folder, `~/Documents` or `~/Library` shows an alert and adds nothing. Choosing a throwaway folder adds it as "~/…". Choosing it again adds nothing. − removes the selected folder.
 - [ ] Changing the stale threshold changes the next scan's project findings (a project 20 days old appears at 7 days, not at 30).
 - [ ] History → Delete history…: the dialog has a red "Delete History" and Cancel; confirming empties the History screen.
+
+## Final review fixes
+
+- [ ] On a signed build, empty a Trash that holds only a test file via Headroom: it works and macOS asks for Automation permission once.
+- [ ] Start moving a large throwaway folder to a test drive, then press ⌘Q (or Quit in the menu bar panel): an alert "Headroom is moving or cleaning files. Quit anyway?" appears with "Keep Working" as the default button. Return keeps the move running.
+- [ ] Repeat and click "Stop and Quit": Headroom quits within about a minute; on the next launch the throwaway folder is a real folder in its original place, with no `.headroom-backup` beside it and no copy left on the drive.
+- [ ] Start a clean of several throwaway findings and quit with "Stop and Quit": the current item finishes, the rest are not removed, and History shows the run after relaunch.
+- [ ] Quitting with nothing running quits at once, with no alert.
