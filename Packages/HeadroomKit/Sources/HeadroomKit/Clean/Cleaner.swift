@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 
 /// Progress of a clean run, in order: `held` (only when findings are held), then `itemStarted` and `itemFinished`
-/// per processed finding, then `finished`. Held and stopped findings get `itemFinished` without `itemStarted`.
+/// per processed finding, then `finished`. Held, unconfirmed and stopped findings get `itemFinished` without
+/// `itemStarted`.
 public enum CleanEvent: Sendable {
     case itemStarted(Finding.ID)
     case itemFinished(Finding.ID, CleanRunItem)
@@ -34,9 +35,12 @@ public actor Cleaner {
     /// Cleans the findings that are checked and ready, in the given order. The guard is passed per run because its
     /// drive zones change as drives and relocations change.
     ///
+    /// A finding set to "Delete permanently" runs only when its ID is in `confirmedDeletes`, the set the user confirmed
+    /// in the destructive confirmation (Ruling 11); any other is recorded as skipped with "Not confirmed".
+    ///
     /// Only one run is active at a time. While one is active, a new run removes nothing: its stream emits only
     /// `finished`, with every given finding skipped as "Another clean is running".
-    public func run(_ findings: [Finding], guard pathGuard: PathGuard) -> AsyncStream<CleanEvent> {
+    public func run(_ findings: [Finding], guard pathGuard: PathGuard, confirmedDeletes: Set<Finding.ID>) -> AsyncStream<CleanEvent> {
         let (stream, continuation) = AsyncStream.makeStream(of: CleanEvent.self)
         guard currentStop == nil else {
             let now = Date()
@@ -49,7 +53,7 @@ public actor Cleaner {
         currentStop = stop
         let work = Work(
             catalog: catalog, paths: paths, remover: remover, runner: runner, apps: apps, space: space,
-            pathGuard: pathGuard, stop: stop)
+            pathGuard: pathGuard, confirmedDeletes: confirmedDeletes, stop: stop)
         // A consumer that goes away stops the run after the current item, like `stop()`.
         continuation.onTermination = { _ in stop.set() }
         Task.detached { [self] in
@@ -89,6 +93,7 @@ private struct Work: Sendable {
     let apps: any RunningAppChecking
     let space: any VolumeSpaceReading
     let pathGuard: PathGuard
+    let confirmedDeletes: Set<Finding.ID>
     let stop: StopFlag
 
     private static let stderrLimit = 500
@@ -97,33 +102,38 @@ private struct Work: Sendable {
     func process(_ all: [Finding], emit: (CleanEvent) -> Void) async -> CleanRun {
         var run = CleanRun(startedAt: Date())
         let findings = all.filter { $0.isChecked && $0.status == .ready }
+        // Permanent deletes the user did not confirm never run, so they are never held either.
+        let unconfirmed = Set(findings.filter { $0.action == .delete && !confirmedDeletes.contains($0.id) }.map(\.id))
+        let runnable = findings.filter { !unconfirmed.contains($0.id) }
 
         // Hold back findings whose quit-first apps are running.
-        let quitFirst = Dictionary(findings.map { ($0.id, catalog.rule(id: $0.ruleId)?.quitFirst ?? []) }) { a, _ in a }
+        let quitFirst = Dictionary(runnable.map { ($0.id, catalog.rule(id: $0.ruleId)?.quitFirst ?? []) }) { a, _ in a }
         var wanted: [String] = []
-        for f in findings { for id in quitFirst[f.id] ?? [] where !wanted.contains(id) { wanted.append(id) } }
+        for f in runnable { for id in quitFirst[f.id] ?? [] where !wanted.contains(id) { wanted.append(id) } }
         let running = wanted.isEmpty ? [] : apps.running(among: wanted)
         var heldReasons: [Finding.ID: String] = [:]
-        for f in findings {
+        for f in runnable {
             let blocking = running.filter { (quitFirst[f.id] ?? []).contains($0.bundleID) }
             if !blocking.isEmpty { heldReasons[f.id] = "Quit \(blocking.map(\.name).joined(separator: ", ")) first" }
         }
         if !heldReasons.isEmpty {
-            let heldIDs = findings.map(\.id).filter { heldReasons[$0] != nil }
+            let heldIDs = runnable.map(\.id).filter { heldReasons[$0] != nil }
             let heldApps = running.filter { app in heldIDs.contains { (quitFirst[$0] ?? []).contains(app.bundleID) } }
             emit(.held(heldIDs, apps: heldApps))
         }
 
         // Free space before the first item, once per affected volume.
         var probes: [(VolumeRef, URL)] = []
-        for f in findings where heldReasons[f.id] == nil && !probes.contains(where: { $0.0 == f.volume }) {
+        for f in runnable where heldReasons[f.id] == nil && !probes.contains(where: { $0.0 == f.volume }) {
             probes.append((f.volume, probeURL(for: f)))
         }
         let before = probes.map { space.freeSpace(at: $0.1) }
 
         for f in findings {
             let item: CleanRunItem
-            if let reason = heldReasons[f.id] {
+            if unconfirmed.contains(f.id) {
+                item = record(f, .skipped, "Not confirmed")
+            } else if let reason = heldReasons[f.id] {
                 item = record(f, .skipped, reason)
             } else if stop.isSet {
                 item = record(f, .skipped, "Stopped")

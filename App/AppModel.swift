@@ -215,7 +215,7 @@ final class AppModel {
         scanTask?.cancel()
         itemStates = [:]
         lastConfirmedDeletes = []
-        deleteNotice = false
+        resetHeld()
         findings = []
         scanState = .scanning(finishedGroups: [])
         scanTask = Task { [weak self] in
@@ -246,6 +246,15 @@ final class AppModel {
         cancelScan()
         findings = []
         itemStates = [:]
+        resetHeld()
+    }
+
+    /// Forgets the last run's held findings, so no banner or retry refers to findings of an older scan.
+    private func resetHeld() {
+        heldApps = []
+        heldIDs = []
+        heldCount = 0
+        deleteNotice = false
     }
 
     private func apply(_ event: ScanEvent) {
@@ -320,9 +329,6 @@ final class AppModel {
 
     // MARK: Clean
 
-    /// Cleans everything checked except findings set to "Delete permanently": those need the confirmation sheet.
-    func clean() { startClean(only: nil, confirmedDeletes: []) }
-
     /// Cleans only the findings the user confirmed. A finding set to "Delete permanently" runs only if its ID
     /// is in `confirmedDeletes`, the set that passed the confirmation sheet.
     func clean(only ids: Set<Finding.ID>, confirmedDeletes: Set<Finding.ID>) {
@@ -372,11 +378,13 @@ final class AppModel {
             home: services.home, driveZones: DriveZone.zones(drives: drives, relocations: relocations, projectRoots: roots))
     }
 
-    private func startClean(only ids: Set<Finding.ID>?, confirmedDeletes: Set<Finding.ID>) {
+    private func startClean(only ids: Set<Finding.ID>, confirmedDeletes: Set<Finding.ID>) {
         if case .running = cleanState { return }
         // Clean and relocation never run together.
         guard !isRelocationBusy else { return }
-        var selected = ids.map { set in findings.filter { set.contains($0.id) } } ?? findings
+        var selected = findings.filter { ids.contains($0.id) }
+        // Unconfirmed permanent deletes are left out here so they never show as waiting; the Cleaner also refuses
+        // them (Ruling 11).
         selected.removeAll { $0.action == .delete && !confirmedDeletes.contains($0.id) }
         deleteNotice = false
         let total = selected.filter { $0.isChecked && $0.status == .ready }.count
@@ -399,7 +407,7 @@ final class AppModel {
             let history = self.services.historyStore
             let pathGuard = self.currentGuard()
             self.activeCleaner = cleaner
-            let stream = await cleaner.run(selected, guard: pathGuard)
+            let stream = await cleaner.run(selected, guard: pathGuard, confirmedDeletes: confirmedDeletes)
             var removed = Set<Finding.ID>()
             var done = 0
             for await event in stream {

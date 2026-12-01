@@ -182,9 +182,11 @@ private struct Fixture {
             action: action, isChecked: true, status: .ready)
     }
 
-    func clean(_ findings: [Finding], onEvent: @escaping @Sendable (CleanEvent) async -> Void = { _ in }) async -> [CleanEvent] {
+    /// Runs a clean; `confirmed` defaults to every given finding, as if the user confirmed them all.
+    func clean(_ findings: [Finding], confirmed: Set<Finding.ID>? = nil,
+               onEvent: @escaping @Sendable (CleanEvent) async -> Void = { _ in }) async -> [CleanEvent] {
         var events: [CleanEvent] = []
-        for await e in await cleaner.run(findings, guard: pathGuard) {
+        for await e in await cleaner.run(findings, guard: pathGuard, confirmedDeletes: confirmed ?? Set(findings.map(\.id))) {
             events.append(e)
             await onEvent(e)
         }
@@ -285,7 +287,7 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
             ruleId: "sim", group: .xcode, path: loc.appending(path: "X"), location: loc, commandLine: nil, sizeBytes: 10,
             sizeIsUpperBound: false, lastModified: nil, volume: .internalDisk, action: .delete, isChecked: true, status: .ready)
         var last: CleanRun?
-        for await e in await cleaner.run([finding], guard: PathGuard(home: home.root, driveZones: [])) {
+        for await e in await cleaner.run([finding], guard: PathGuard(home: home.root, driveZones: []), confirmedDeletes: [finding.id]) {
             if case .finished(let r) = e { last = r }
         }
         #expect(last?.items.first?.error == "Quit Xcode, Simulator first")
@@ -534,7 +536,7 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
         let cleaner = f.cleaner, pathGuard = f.pathGuard
         let firstRun = Task {
             var events: [CleanEvent] = []
-            for await e in await cleaner.run([first, pending], guard: pathGuard) {
+            for await e in await cleaner.run([first, pending], guard: pathGuard, confirmedDeletes: [pending.id]) {
                 events.append(e)
                 if case .itemStarted(let id) = e, id == first.id { await started.open() }
             }
@@ -641,6 +643,40 @@ private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath:
         #expect(run.items.first?.error == "Changed since scan")
         #expect(f.remover.calls == [.trash(trashed.path!)])
         #expect(exists(copy) && Files.kind(finding.path!) == .link)
+    }
+
+    @Test func unconfirmedPermanentDeletesAreSkipped() async throws {
+        let f = Fixture(); defer { f.home.remove() }
+        let confirmed = f.derived("A")
+        let unconfirmed = f.derived("B")
+        let trashed = f.cache("C")
+        let events = await f.clean([confirmed, unconfirmed, trashed], confirmed: [confirmed.id])
+        let run = try #require(finishedRun(events))
+        #expect(f.remover.calls == [.delete(confirmed.path!), .trash(trashed.path!)])
+        #expect(run.items.map(\.result) == [.removed, .skipped, .removed])
+        #expect(run.items[1].error == "Not confirmed")
+        #expect(run.freedBytes == confirmed.sizeBytes)
+        #expect(exists(unconfirmed.path!))
+        // Never started, like a held finding.
+        #expect(!events.contains { if case .itemStarted(let id) = $0 { id == unconfirmed.id } else { false } })
+    }
+
+    @Test func unconfirmedDeleteIsNeverHeld() async throws {
+        let f = Fixture(apps: FakeApps(runningNow: [xcode])); defer { f.home.remove() }
+        let unconfirmed = f.derived("A")
+        let events = await f.clean([unconfirmed], confirmed: [])
+        #expect(!events.contains { if case .held = $0 { true } else { false } })
+        #expect(finishedRun(events)?.items.first?.error == "Not confirmed")
+        #expect(f.space.probes.isEmpty)
+    }
+
+    @Test func emptyConfirmationRemovesNoPermanentDelete() async throws {
+        let f = Fixture(); defer { f.home.remove() }
+        let a = f.derived("A"), b = f.cache("B", action: .delete)
+        let run = try #require(finishedRun(await f.clean([a, b], confirmed: [])))
+        #expect(f.remover.calls.isEmpty)
+        #expect(run.items.map(\.error) == ["Not confirmed", "Not confirmed"])
+        #expect(exists(a.path!) && exists(b.path!))
     }
 
     @Test func measuredIgnoresAReadingFromAnotherVolume() async throws {
