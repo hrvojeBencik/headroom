@@ -1054,3 +1054,25 @@ private final class RacingSpace: VolumeSpaceReading, @unchecked Sendable {
     _ = try await collect(await f.relocator.restore(record.id, drive: f.drive()))
     #expect(try mode(f.projects) == 0o750)
 }
+
+@Test func restoreRefusedWhileGradleDaemonsRunOrSimulatorsBoot() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.home.file(".gradle/caches/a", bytes: 10)
+    f.home.file("Library/Developer/CoreSimulator/Devices/d/x", bytes: 10)
+    let gradleSource = f.home.root.appending(path: ".gradle")
+    let simSource = f.home.root.appending(path: "Library/Developer/CoreSimulator/Devices")
+    let gradle = try await collect(await f.relocator.relocate(target: target("gradle"), source: gradleSource, drive: f.drive()))
+    let sims = try await collect(await f.relocator.relocate(target: target("simulator.devices"), source: simSource, drive: f.drive()))
+    guard case .finished(let g) = gradle.last, case .finished(let s) = sims.last else { Issue.record("no finished event"); return }
+    try await f.relocator.deleteBackup(g.id)
+    try await f.relocator.deleteBackup(s.id)
+
+    let daemons = f.relocator(runner: FakeRunner(["/usr/bin/pgrep": ProcessResult(exitCode: 0, stdout: "1\n", stderr: "")]))
+    await #expect(throws: RelocationFailure.gradleDaemonsRunning) { try await collect(await daemons.restore(g.id, drive: f.drive())) }
+    let booted = f.relocator(runner: FakeRunner(["/usr/bin/xcrun": ProcessResult(exitCode: 0, stdout: #"{"devices":{"r":[{}]}}"#, stderr: "")]))
+    await #expect(throws: RelocationFailure.simulatorsBooted) { try await collect(await booted.restore(s.id, drive: f.drive())) }
+
+    #expect(kind(gradleSource) == .link && kind(simSource) == .link)
+    #expect(try await f.store.all().map(\.state) == [.active, .active])
+    #expect(try await f.journal.current() == nil)
+}

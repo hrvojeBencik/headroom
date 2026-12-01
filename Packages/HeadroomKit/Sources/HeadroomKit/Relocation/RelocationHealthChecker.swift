@@ -252,7 +252,7 @@ public struct RelocationHealthChecker: Sendable {
         var outcome = RepairOutcome.done
         let path = tombstone.path(percentEncoded: false)
         do {
-            try FolderMerger.verify(tombstone, mergedInto: dest)
+            try FolderMerger.verify(tombstone, mergedInto: dest, beforeRemoving: true)
             try Files.removeIfPresent(tombstone, guard: pathGuard)
         } catch {
             Self.log.error("Repair left \(path, privacy: .private): \(String(describing: error), privacy: .private)")
@@ -309,13 +309,18 @@ enum FolderMerger {
     }
 
     /// Throws unless every item of `source` is in `dest` with the same kind, and every file there is no older.
-    static func verify(_ source: URL, mergedInto dest: URL) throws {
+    /// With `beforeRemoving` (the check before a tombstone is removed), a file with the same modification second but a
+    /// different size also counts as not merged: the merge kept the drive's file, so the folder's file exists only here.
+    static func verify(_ source: URL, mergedInto dest: URL, beforeRemoving: Bool = false) throws {
         for relative in try items(of: source) {
             let from = Files.plain(source.appending(path: relative, directoryHint: .notDirectory))
             let to = Files.plain(dest.appending(path: relative, directoryHint: .notDirectory))
             let fromKind = Files.kind(from)
             guard Files.kind(to) == fromKind else { throw RepairError.incomplete(relative) }
-            if fromKind == .other, (Files.modifiedSeconds(to) ?? 0) < (Files.modifiedSeconds(from) ?? 0) {
+            guard fromKind == .other else { continue }
+            let fromSeconds = Files.modifiedSeconds(from) ?? 0, toSeconds = Files.modifiedSeconds(to) ?? 0
+            if toSeconds < fromSeconds { throw RepairError.incomplete(relative) }
+            if beforeRemoving && toSeconds == fromSeconds && Files.size(to) != Files.size(from) {
                 throw RepairError.incomplete(relative)
             }
         }

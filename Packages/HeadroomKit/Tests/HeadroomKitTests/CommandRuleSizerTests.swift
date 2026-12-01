@@ -115,3 +115,11 @@ private struct Fixture {
     let r = f.rule("mystery", "go", size: ["go"])
     #expect(await f.sizer(["go": ok("")]).measure(r) == .failed("Unsupported command rule"))
 }
+
+@Test func hugeSizesNeverTrap() {
+    #expect(CommandRuleSizer.parseHumanSize("99999999999999999999TB") == nil)
+    #expect(CommandRuleSizer.parseHumanSize("1e300GB") == nil)
+    #expect(CommandRuleSizer.parseHumanSize("9000000TB") == 9_000_000_000_000_000_000)
+    let lines = #"{"Reclaimable":"9000000TB"}"# + "\n" + #"{"Reclaimable":"9000000TB"}"# + "\n" + #"{"Reclaimable":"1B"}"#
+    #expect(CommandRuleSizer.parseDockerReclaimable(lines) == Int64.max)
+}

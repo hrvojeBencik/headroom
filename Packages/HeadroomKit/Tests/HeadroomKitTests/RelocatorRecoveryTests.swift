@@ -573,6 +573,24 @@ func restoreRule2VerifiedCopyIsRenamedIntoPlace(_ phase: JournalPhase) async thr
     f.expectPreserved(entry)
 }
 
+@Test func repairRecoveryKeepsTombstoneWithSameSecondDifferentSize() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.fill(f.tombstone)
+    f.fill(f.dest)
+    let when = Date(timeIntervalSince1970: 1_700_000_000)
+    let mine = f.tombstone.appending(path: "app/main.swift"), theirs = f.dest.appending(path: "app/main.swift")
+    try Data(count: 7).write(to: mine)
+    for url in [mine, theirs] { try FileManager.default.setAttributes([.modificationDate: when], ofItemAtPath: url.path) }
+    f.link(f.source, to: f.dest)
+    let entry = try await f.begin(.repair, .linked)
+
+    let message = try #require(try await f.relocator.recoverInterrupted(drives: [f.drive()]))
+
+    #expect(message == .manualAttention(paths: [plainPath(f.source), plainPath(f.tombstone), plainPath(f.dest)]))
+    #expect(f.holdsFiles(f.tombstone))
+    #expect(try await f.journal.current() == entry)
+}
+
 // MARK: Fix round 1
 
 @Test func repairRecoveryRemovesMergeTemporariesOnly() async throws {

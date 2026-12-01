@@ -341,6 +341,24 @@ private struct Fixture {
     #expect(try await f.journal.current() == nil)
 }
 
+@Test func repairKeepsTombstoneWhenSameSecondFileDiffersInSize() async throws {
+    // Same modification second, different size: the merge keeps the drive's file, so the folder's file is not merged.
+    let f = Fixture(); defer { f.remove() }
+    let mount = f.mount()
+    let when = Date(timeIntervalSince1970: 1_700_000_000)
+    f.volumes.file("T7/Projects/a.txt", bytes: 20, modified: when)
+    f.home.file("Projects/a.txt", bytes: 5, modified: when)
+
+    let outcome = try await f.checker.repair(f.projectsRecord(), drive: f.drive(at: mount))
+
+    #expect(outcome == .leftover(path: plainPath(f.tombstone)))
+    let size = { (url: URL) in (try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.size] as? Int) }
+    #expect(try size(f.tombstone.appending(path: "a.txt")) == 5)
+    #expect(try size(mount.appending(path: "Projects/a.txt")) == 20)
+    #expect(kind(f.projects) == .link)
+    #expect(try await f.journal.current() == nil)
+}
+
 // MARK: Rewrite conditions and check results (fix round 1)
 
 @Test func linkToAnotherFolderInHomeIsBrokenNotRewritten() async throws {

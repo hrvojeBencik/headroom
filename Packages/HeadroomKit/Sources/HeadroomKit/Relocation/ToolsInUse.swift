@@ -1,6 +1,6 @@
 import Foundation
 
-/// The checks that a target's tools are stopped, shared by Relocate, Undo and Repair: anything writing into the folder
+/// The checks that a target's tools are stopped, shared by Relocate, Undo, Move back and Repair: anything writing into the folder
 /// while it is moved or merged would lose those writes.
 struct ToolsInUse: Sendable {
     let apps: any RunningAppChecking

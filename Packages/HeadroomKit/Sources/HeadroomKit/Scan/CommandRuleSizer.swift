@@ -100,12 +100,14 @@ public struct CommandRuleSizer: Sendable {
                   let object = try? JSONSerialization.jsonObject(with: Data(trimmed.utf8)) as? [String: Any],
                   let text = object["Reclaimable"] as? String,
                   let bytes = parseHumanSize(text) else { continue }
-            total += bytes
+            let (sum, overflow) = total.addingReportingOverflow(bytes)
+            total = overflow ? .max : sum
         }
         return total
     }
 
-    /// Parses Docker's decimal sizes ("1.5GB (40%)", "512kB"). Returns nil for anything else.
+    /// Parses Docker's decimal sizes ("1.5GB (40%)", "512kB"). Returns nil for anything else, including sizes too
+    /// large for `Int64`.
     public static func parseHumanSize(_ s: String) -> Int64? {
         var text = s.trimmingCharacters(in: .whitespaces)
         if text.hasSuffix(")"), let open = text.lastIndex(of: "(") {
@@ -117,7 +119,7 @@ public struct CommandRuleSizer: Sendable {
         for (suffix, factor) in units where text.hasSuffix(suffix) {
             let number = text.dropLast(suffix.count).trimmingCharacters(in: .whitespaces)
             guard let value = Double(number), value >= 0, value.isFinite else { return nil }
-            return Int64((value * factor).rounded())
+            return Int64(exactly: (value * factor).rounded())
         }
         return nil
     }

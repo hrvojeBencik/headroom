@@ -432,8 +432,8 @@ public actor Relocator {
         let needed = measured.allocatedBytes + ByteUnits.spaceMargin
         let available = space.freeSpace(at: paths.home)?.bytes ?? 0
         guard available >= needed else { throw RelocationFailure.insufficientSpace(needed: needed, available: available) }
-        let running = apps.running(among: RelocationTarget.all.first { $0.id == record.targetId }?.quitFirst ?? [])
-        guard running.isEmpty else { throw RelocationFailure.appsRunning(running) }
+        // As for Undo and Repair: a tool writing through the link during the copy would lose those writes.
+        if let busy = await ToolsInUse(apps: apps, runner: runner).firstFailure(targetId: record.targetId) { throw busy }
         let pathGuard = try await makeGuard(drive: drive, adding: nil)
 
         try await journal.begin(JournalEntry(

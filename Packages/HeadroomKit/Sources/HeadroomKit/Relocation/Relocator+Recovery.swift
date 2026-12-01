@@ -322,7 +322,7 @@ extension Relocator {
                 return .repairFinished(source: name, leftover: nil)
             }
             guard let dest = s.dest else { return s.drive == nil ? .connectDrive(name: s.driveName, source: name) : manual }
-            guard tombstoneKind == .directory, s.destPresent, (try? FolderMerger.verify(tombstone, mergedInto: dest)) != nil else {
+            guard tombstoneKind == .directory, s.destPresent, (try? FolderMerger.verify(tombstone, mergedInto: dest, beforeRemoving: true)) != nil else {
                 return manual
             }
             var left: String?
