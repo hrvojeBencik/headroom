@@ -144,3 +144,9 @@ Running `defaults delete io.github.hrvojebencik.headroom settings` resets your o
 - [ ] Repeat and click "Stop and Quit": Headroom quits within about a minute; on the next launch the throwaway folder is a real folder in its original place, with no `.headroom-backup` beside it and no copy left on the drive.
 - [ ] Start a clean of several throwaway findings and quit with "Stop and Quit": the current item finishes, the rest are not removed, and History shows the run after relaunch.
 - [ ] Quitting with nothing running quits at once, with no alert.
+
+## Full Disk Access onboarding (0.1.1)
+- [ ] Launch the signed app with `open -a Headroom --args --onboarding`, go to the Full Disk Access step.
+- [ ] Without access: Continue is disabled and the Headroom icon tile is shown.
+- [ ] Drag the icon tile onto the Full Disk Access list in System Settings: Headroom is added to the list.
+- [ ] Turn Headroom on: within a few seconds (or after Quit & Reopen, if macOS asks) the step shows "Access granted" and Continue is enabled.

@@ -174,7 +174,10 @@ final class AppModel {
         guard !didStart else { return }
         didStart = true
         syncLoginItem()
-        if !settings.onboardingDone { pendingOpenOnboarding = true }
+        // `--onboarding` shows the welcome window again, for manual testing.
+        if !settings.onboardingDone || CommandLine.arguments.contains("--onboarding") {
+            pendingOpenOnboarding = true
+        }
         bootstrapTask = Task { [weak self] in
             await self?.bootstrap()
             self?.startTimers()

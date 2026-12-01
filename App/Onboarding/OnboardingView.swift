@@ -22,7 +22,7 @@ struct OnboardingView: View {
             if step == 1 || step == 3 { buttons }
         }
         .padding(24)
-        .frame(width: 560, height: 420)
+        .frame(width: 560, height: 460)
         .tracksWindowPresence()
     }
 
@@ -85,6 +85,15 @@ private struct FullDiskAccessStep: View {
             if granted {
                 Label("Access granted", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             } else {
+                HStack(alignment: .center, spacing: 16) {
+                    AppDragTile()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("1. Open System Settings.")
+                        Text("2. If Headroom is not in the list, drag this icon into it.")
+                        Text("3. Turn Headroom on. If macOS asks, choose Quit & Reopen.")
+                    }
+                    .font(.callout)
+                }
                 Button("Open System Settings") { NSWorkspace.shared.open(FullDiskAccess.settingsURL) }
             }
             Spacer()
@@ -101,5 +110,22 @@ private struct FullDiskAccessStep: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
+    }
+}
+
+/// Headroom's icon as a drag source. System Settings adds an app dropped on its Full Disk Access list.
+private struct AppDragTile: View {
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+                .resizable()
+                .frame(width: 64, height: 64)
+            Text("Headroom").font(.caption)
+        }
+        .padding(8)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+        .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
+        .help("Drag into the Full Disk Access list in System Settings")
+        .accessibilityLabel("Headroom app icon. Drag it into the Full Disk Access list.")
     }
 }

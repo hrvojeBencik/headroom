@@ -1,15 +1,18 @@
 import Foundation
 
-/// Full Disk Access detection. macOS gives no API for it; reading the TCC database succeeds only with access.
+/// Full Disk Access detection. macOS gives no API for it; the TCC databases open for reading only with access.
 public enum FullDiskAccess {
     public static let settingsURL = URL(
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
 
-    /// True when `<home>/Library/Application Support/com.apple.TCC/TCC.db` opens for reading.
-    public static func isGranted(home: URL) -> Bool {
-        let url = home.appending(path: "Library/Application Support/com.apple.TCC/TCC.db")
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-        try? handle.close()
-        return true
+    /// True when any TCC database opens for reading.
+    /// The system database under `systemRoot` exists on every Mac; the per-user one is gone on macOS 27.
+    public static func isGranted(home: URL, systemRoot: URL = URL(filePath: "/")) -> Bool {
+        let database = "Library/Application Support/com.apple.TCC/TCC.db"
+        return [systemRoot.appending(path: database), home.appending(path: database)].contains { url in
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+            try? handle.close()
+            return true
+        }
     }
 }
