@@ -70,8 +70,9 @@ Status: approved, 2026-11-26
 
 - A project is the folder that holds the manifest.
 - A project is stale when no file in it changed for the stale threshold, 30 days by default.
-- The newest change is read from files up to 3 levels deep, plus `.git/HEAD` and `.git/index`.
-- Artifact folders and `.git` are excluded from the newest-change check.
+- The activity check reads file and folder modification dates up to 8 levels deep, plus `.git/HEAD`, `.git/index` and `.git/logs/HEAD`.
+- The check stops at the first change newer than the threshold. A project with more than 20,000 entries counts as active.
+- Artifact folders, `.git`, hidden folders and links are excluded from the activity check.
 - Only artifacts of stale projects become findings. Their default action is delete, checked by default.
 - The scan never descends into artifact folders, `.git`, or symbolic links.
 - Default project roots are those of `~/Projects`, `~/Developer`, `~/Documents/Projects`, `~/code`, `~/dev`, `~/src` and `~/workspace` that exist.
@@ -85,7 +86,8 @@ Status: approved, 2026-11-26
 - Command findings show the exact command and offer only Run.
 - The Clean button shows the total size and the count of checked findings.
 - Clicking Clean opens a confirmation that lists counts and sizes per action.
-- Permanent deletion needs a second, destructive-styled confirmation.
+- Permanent deletion needs a second confirmation in a sheet where Return and Esc cancel.
+- Only findings confirmed in that sheet are deleted permanently, on every path including Retry.
 - When a quit-first app is running, its findings are held back. The app names the app and offers Retry.
 - Findings are processed one at a time with visible progress. The user can stop after the current finding.
 - Each finding ends as removed, failed with a reason, or skipped.
@@ -136,6 +138,7 @@ Status: approved, 2026-11-26
 - Erase requires the user to type the drive name exactly before the Erase button enables.
 - Erase is refused for internal disks, the startup disk, and drives that hold relocations.
 - Erase uses the GUID partition scheme and the name the user enters, defaulting to the current name.
+- If macOS refuses the erase for lack of rights, the app explains how to erase the drive in Disk Utility.
 - After erasing, the app explains that Finder offers encryption through right-click, Encrypt.
 - Each drive offers Eject. When the drive is busy, the app says so and names the blocking process when macOS reports it.
 

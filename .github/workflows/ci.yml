@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 27
+        run: |
+          if [ -d /Applications/Xcode_27.0.app ]; then
+            XCODE=/Applications/Xcode_27.0.app
+          else
+            XCODE=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1)
+          fi
+          if [ -z "$XCODE" ]; then
+            echo "No Xcode 27 found in /Applications on this runner." >&2
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE"
+      - name: Show Xcode version
+        run: xcodebuild -version
+      - name: Check Swift version
+        run: swift --version | grep "Swift version 6.4"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Test
+        run: make test
+      - name: Build
+        run: make build

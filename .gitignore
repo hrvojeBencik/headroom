@@ -5,3 +5,5 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 .swiftpm/
+Headroom.xcodeproj/
+App/Resources/Info.plist
