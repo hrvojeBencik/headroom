@@ -975,3 +975,82 @@ private final class LockedCount: @unchecked Sendable {
     #expect(kind(tombstone) == .missing)
     #expect(try await f.store.all().first?.state == .active)
 }
+
+// MARK: Final review: exclusive destination folders
+
+/// Plenty of free space; the first reading runs `onRead`, which lands after the precondition checks and before the
+/// copy, so it stands in for another process creating a folder in that gap.
+private final class RacingSpace: VolumeSpaceReading, @unchecked Sendable {
+    private let lock = NSLock()
+    private var fired = false
+    private let onRead: @Sendable () -> Void
+    init(onRead: @escaping @Sendable () -> Void) { self.onRead = onRead }
+    func freeSpace(at url: URL) -> FreeSpaceReading? {
+        let first = lock.withLock { () -> Bool in defer { fired = true }; return !fired }
+        if first { onRead() }
+        return FreeSpaceReading(bytes: 1_000_000_000_000, volumeID: "V")
+    }
+    func freeBytes(at url: URL) -> Int64? { 1_000_000_000_000 }
+    func totalBytes(at url: URL) -> Int64? { nil }
+}
+
+@Test func folderAppearingAtDestinationBeforeCopyIsRefusedAndSurvives() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.makeProjects()
+    let foreign = f.driveProjects.appending(path: "foreign.txt")
+    let space = RacingSpace { [foreign] in
+        try? FileManager.default.createDirectory(at: foreign.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(count: 10).write(to: foreign)
+    }
+    let relocator = Relocator(paths: HomePaths(home: f.home.root), store: f.store, journal: f.journal, copier: f.copier,
+                              apps: FakeApps(), runner: f.runner, space: space, sizes: SizeCalculator())
+
+    await #expect(throws: RelocationFailure.destinationExists) {
+        try await collect(await relocator.relocate(target: target("projects"), source: f.projects, drive: f.drive()))
+    }
+    #expect(kind(foreign) == .file)
+    #expect(f.copier.copies == 0)
+    #expect(kind(f.projects.appending(path: "app/main.swift")) == .file)
+    #expect(kind(f.backup) == .missing)
+    #expect(try await f.store.all().isEmpty)
+    #expect(try await f.journal.current() == nil)
+}
+
+@Test func folderAppearingAtRestoreCopyBeforeCopyIsRefusedAndSurvives() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.makeProjects()
+    let record = try await f.relocateProjects()
+    try await f.relocator.deleteBackup(record.id)
+    let foreign = f.home.root.appending(path: "Projects.headroom-restore/foreign.txt")
+    let space = RacingSpace { [foreign] in
+        try? FileManager.default.createDirectory(at: foreign.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(count: 10).write(to: foreign)
+    }
+    let relocator = Relocator(paths: HomePaths(home: f.home.root), store: f.store, journal: f.journal, copier: f.copier,
+                              apps: FakeApps(), runner: f.runner, space: space, sizes: SizeCalculator())
+    let copiesBefore = f.copier.copies
+
+    await #expect(throws: RelocationFailure.destinationExists) {
+        try await collect(await relocator.restore(record.id, drive: f.drive()))
+    }
+    #expect(kind(foreign) == .file)
+    #expect(f.copier.copies == copiesBefore)
+    #expect(kind(f.projects) == .link)
+    #expect(kind(f.driveProjects.appending(path: "app/main.swift")) == .file)
+    #expect(try await f.store.all().first?.state == .active)
+    #expect(try await f.journal.current() == nil)
+}
+
+@Test func copiesKeepTheRootFolderPermissions() async throws {
+    let f = Fixture(); defer { f.remove() }
+    f.makeProjects()
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: f.projects.path)
+    let record = try await f.relocateProjects()
+    let mode = { (url: URL) in (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int) ?? 0 }
+    #expect(try mode(f.driveProjects) == 0o700)
+
+    try await f.relocator.deleteBackup(record.id)
+    try FileManager.default.setAttributes([.posixPermissions: 0o750], ofItemAtPath: f.driveProjects.path)
+    _ = try await collect(await f.relocator.restore(record.id, drive: f.drive()))
+    #expect(try mode(f.projects) == 0o750)
+}

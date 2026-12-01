@@ -106,6 +106,18 @@ enum Files {
         if kind(folder) == .missing { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false) }
     }
 
+    /// Creates `url` as a new folder only this process can enter, creating missing parents first. Never adopts what
+    /// is already there: anything at `url` (a folder, a file or a link) throws `RelocationFailure.destinationExists`,
+    /// so a later discard only ever removes a folder Headroom created.
+    static func createExclusiveDirectory(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard mkdir(url.path(percentEncoded: false), 0o700) == 0 else {
+            let code = errno
+            if code == EEXIST { throw RelocationFailure.destinationExists }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+    }
+
     /// Renames atomically, refusing to replace anything at `to`.
     static func rename(_ from: URL, to: URL) throws {
         guard renamex_np(from.path(percentEncoded: false), to.path(percentEncoded: false), UInt32(RENAME_EXCL)) == 0 else {

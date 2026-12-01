@@ -169,6 +169,9 @@ public actor Relocator {
             operation: .relocate, relocationId: record.id, phase: .copying, source: source.path(percentEncoded: false),
             destination: dest.path(percentEncoded: false), driveVolumeUUID: drive.volumeUUID, backup: backup.path(percentEncoded: false),
             createdPath: dest.path(percentEncoded: false), preservedPath: source.path(percentEncoded: false)))
+        // The copy goes into a folder created here, exclusively: one that appeared since the checks is refused and
+        // left alone, so the discard below only ever removes Headroom's own folder.
+        try await createExclusively(dest, guard: pathGuard)
 
         // Until the rename the source is only read: any failure or cancellation discards the copy.
         do {
@@ -232,6 +235,18 @@ public actor Relocator {
             try? await writeMarker(drive: drive, mount: mount)
         }
         await discard(dest, guard: pathGuard)
+    }
+
+    /// Creates the folder a copy goes into, right after `journal.begin`. On any failure nothing was created, so the
+    /// journal is cleared without touching what is at `url`.
+    private func createExclusively(_ url: URL, guard pathGuard: PathGuard) async throws {
+        do {
+            try pathGuard.check(url, for: .copy, within: nil)
+            try Files.createExclusiveDirectory(url)
+        } catch {
+            try? await journal.clear()
+            throw error
+        }
     }
 
     /// Removes a copy this operation created and clears the journal. A missing drive or copy is not an error. When the
@@ -425,6 +440,7 @@ public actor Relocator {
             operation: .restore, relocationId: id, phase: .copying, source: source.path(percentEncoded: false),
             destination: dest.path(percentEncoded: false), driveVolumeUUID: drive.volumeUUID, backup: copy.path(percentEncoded: false),
             createdPath: copy.path(percentEncoded: false), preservedPath: dest.path(percentEncoded: false)))
+        try await createExclusively(copy, guard: pathGuard)
 
         // Until the link is removed, any failure or cancellation discards the restore copy; the link and drive stay.
         do {
