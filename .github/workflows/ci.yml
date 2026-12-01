@@ -7,9 +7,9 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Select Xcode 27
         run: |
           if [ -d /Applications/Xcode_27.0.app ]; then
