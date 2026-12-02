@@ -233,7 +233,8 @@ tasks:
   - id: T033
     milestone: M8
     title: Design and add the app icon
-    status: todo
+    status: done
+    done: 2026-12-02
     estimate_h: 3
   - id: T034
     milestone: M8
@@ -250,3 +251,21 @@ tasks:
     title: Notarize and staple the app inside the DMG and log notarization failures
     status: todo
     estimate_h: 2
+  - id: T037
+    milestone: M8
+    title: Move CI and release to the xcode-27 runner image
+    status: done
+    done: 2026-12-02
+    estimate_h: 1
+    note: Discovered when the first CI run failed; the default macos-26 runner has
+      no Xcode 27.
+  - id: T038
+    milestone: M8
+    title: Detect Full Disk Access via the system TCC database on macOS 27
+    status: done
+    done: 2026-12-02
+    estimate_h: 2
+    note: The per-user TCC database is gone on macOS 27, so the old check always
+      reported no access. Onboarding also gained a draggable app icon for the
+      Full Disk Access list, since macOS does not always list the app on its
+      own.

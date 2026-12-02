@@ -1,8 +1,8 @@
 # Plan: Headroom
 
-Generated from tasks.yaml on 2026-12-01. Do not edit; edit tasks.yaml.
+Generated from tasks.yaml on 2026-12-02. Do not edit; edit tasks.yaml.
 
-Overall: 27/36 tasks done (75%).
+Overall: 30/38 tasks done (79%).
 
 ## M1: Scan developer data in HeadroomKit with tested safety rules (done)
 Progress: 9/9 tasks (100%). Target: 2026-12-04. Done: 2026-11-28.
@@ -74,7 +74,7 @@ Progress: 2/2 tasks (100%). Target: 2026-12-28. Done: 2026-12-01.
 | T027 | Build the signed release pipeline and cask template | done | 3 |  | 2026-11-26 |
 
 ## M8: Harden v1.1 from the final review follow-ups (planned)
-Progress: 0/9 tasks (0%). Target: 2026-12-08.
+Progress: 3/11 tasks (27%). Target: 2026-12-08.
 
 | Id | Task | Status | Est. h | Due | Done |
 |---|---|---|---|---|---|
@@ -83,7 +83,9 @@ Progress: 0/9 tasks (0%). Target: 2026-12-08.
 | T030 | Re-check drive identity before deleting a drive copy, undo copy removal and recovery discard | todo | 2 |  |  |
 | T031 | Move volume capacity reads and drive realpath calls off the main actor | todo | 2 |  |  |
 | T032 | Offer Undo finish when an undo was interrupted after the rename back | todo | 2 |  |  |
-| T033 | Design and add the app icon | todo | 3 |  |  |
+| T033 | Design and add the app icon | done | 3 |  | 2026-12-02 |
 | T034 | Add decodeIfPresent to AppSettings before adding new fields | todo | 1 |  |  |
 | T035 | Harden CI with concurrency, permissions and no auto update | todo | 1 |  |  |
 | T036 | Notarize and staple the app inside the DMG and log notarization failures | todo | 2 |  |  |
+| T037 | Move CI and release to the xcode-27 runner image | done | 1 |  | 2026-12-02 |
+| T038 | Detect Full Disk Access via the system TCC database on macOS 27 | done | 2 |  | 2026-12-02 |
