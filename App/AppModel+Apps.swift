@@ -26,13 +26,14 @@ extension AppModel {
         appsScanTask?.cancel()
         appsScanState = .scanning(done: 0, total: 0)
         let inventory = services.appInventory
-        appsScanTask = Task { [weak self] in
-            let apps = await inventory.scan { done, total in
-                Task { @MainActor [weak self] in
-                    guard let self, case .scanning = self.appsScanState else { return }
-                    self.appsScanState = .scanning(done: done, total: total)
-                }
+        let progress: @Sendable (Int, Int) -> Void = { [weak self] done, total in
+            Task { @MainActor [weak self] in
+                guard let self, case .scanning = self.appsScanState else { return }
+                self.appsScanState = .scanning(done: done, total: total)
             }
+        }
+        appsScanTask = Task { [weak self] in
+            let apps = await inventory.scan(progress: progress)
             guard !Task.isCancelled, let self else { return }
             self.installedApps = apps
             self.appsScanState = .done
