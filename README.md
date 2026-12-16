@@ -3,7 +3,7 @@
 [![Latest release](https://img.shields.io/github/v/release/hrvojeBencik/headroom)](https://github.com/hrvojeBencik/headroom/releases/latest) ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black?logo=apple) ![Swift](https://img.shields.io/badge/Swift-SwiftUI-F05138?logo=swift&logoColor=white) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 
-Headroom is a native macOS menu bar app for developers. It finds the caches, build products and tool data that pile up on your startup disk, lets you review every item, then cleans only what you checked. It can also move big folders (DerivedData, simulators, SDKs, project folders) to an external drive and leave a link behind, so your tools keep working while the disk frees up. The app makes no network requests and collects no telemetry.
+Headroom is a native macOS menu bar app for developers. It finds the caches, build products and tool data that pile up on your startup disk, lets you review every item, then cleans only what you checked. It can also move big folders (DerivedData, simulators, SDKs, project folders) to an external drive and leave a link behind, so your tools keep working while the disk frees up. The Apps page lists your installed apps by size, including their data, and moves an app and its `~/Library` data to the Trash. The app makes no network requests and collects no telemetry.
 
 Headroom is free and open source under the MIT license. It is not affiliated with Apple.
 
@@ -13,6 +13,12 @@ With Homebrew:
 
 ```sh
 brew install --cask hrvojeBencik/tap/headroom
+```
+
+To update an existing install:
+
+```sh
+brew update && brew upgrade --cask headroom
 ```
 
 Or download the DMG from the [GitHub Releases](https://github.com/hrvojeBencik/headroom/releases) page and drag Headroom to Applications.
@@ -75,6 +81,7 @@ The Apps page lists every `.app` in `/Applications` and `~/Applications` (and on
 - Each item goes to the Trash or is deleted permanently, as you choose per item. Permanent deletes are confirmed in a separate sheet.
 - A path guard checks every removal, copy, rename and link right before it runs. It resolves links and always refuses `/`, your home folder, `~/Library`, `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music` and any `.git` folder. For a removal it also requires the real path to sit inside the rule's location.
 - Command rules (Docker, Homebrew, pnpm, Go, unavailable simulators) run the tool's own cleanup command. The tool decides what goes, nothing passes through the Trash, and it cannot be undone.
+- Removing an app only moves it and the data you checked to the Trash, so you can put them back from there. Only apps in `/Applications` and `~/Applications` are listed, and only data whose name exactly matches the app, directly inside its `~/Library` folder, is offered.
 - Relocation uses verified copies and keeps a hidden backup of the original until you confirm the move.
 - A journal records each relocation step, so after a crash or a quit mid-move the next launch rolls back or completes the half-finished step without losing data. When that needs the drive, or the state is not one it recognises, it changes nothing and asks you to reconnect the drive or check the folders it names.
 - Erase asks you to type the drive's new name, re-checks right before erasing that the volume still sits on the same external disk, and refuses a drive that holds relocated folders on any of its volumes.

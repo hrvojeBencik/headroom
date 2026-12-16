@@ -6,7 +6,7 @@ cask "headroom" do
 
   url "https://github.com/hrvojeBencik/headroom/releases/download/v#{version}/Headroom-#{version}.dmg"
   name "Headroom"
-  desc "Menu bar app that cleans developer data and moves folders to an SSD"
+  desc "Cleans developer data, uninstalls apps and moves folders to an SSD"
   homepage "https://github.com/hrvojeBencik/headroom"
 
   depends_on macos: :sonoma
