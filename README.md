@@ -65,6 +65,10 @@ Folders you can relocate to an external drive (copied to `<drive>/Headroom/<id>`
 | `npm` | `~/.npm` |
 | `cocoapods` | `~/Library/Caches/CocoaPods` |
 
+### Apps
+
+The Apps page lists every `.app` in `/Applications` and `~/Applications` (and one folder below them, such as `/Applications/Utilities`) with the space the app and its data take. Moving an app to the Trash also offers the data it keeps in `~/Library`, each item checked by default and listed before anything moves. Data is matched by the app's exact bundle id (or, for Application Support, Caches and Logs, its exact name) in these folders: `Application Support`, `Caches`, `Preferences`, `Containers`, `Saved Application State`, `HTTPStorages`, `WebKit`, `Logs` and `Application Scripts`. Everything goes to the Trash, never deleted permanently. Apps that are part of macOS, Headroom itself and apps that are running cannot be removed.
+
 ## Safety
 
 - Review before removal: nothing is removed unless you checked it in the review list, and quitting a tool first is required where a rule says so.

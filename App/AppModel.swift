@@ -3,7 +3,7 @@ import Observation
 import HeadroomKit
 
 enum SidebarItem: String, CaseIterable, Identifiable {
-    case overview, clean, drives, history
+    case overview, clean, drives, history, apps
 
     var id: String { rawValue }
 
@@ -13,6 +13,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .clean: "Clean"
         case .drives: "Drives"
         case .history: "History"
+        case .apps: "Apps"
         }
     }
 
@@ -22,6 +23,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .clean: "sparkles"
         case .drives: "externaldrive"
         case .history: "clock.arrow.circlepath"
+        case .apps: "square.grid.2x2"
         }
     }
 }
@@ -136,6 +138,13 @@ final class AppModel {
     /// A relocation message with no row to show it in, such as a failed drive copy deletion.
     var relocationAlert: String?
 
+    // Apps
+    var installedApps: [InstalledApp] = []
+    var appsScanState: AppsScanState = .idle
+    /// The app being moved to the Trash; only one runs at a time.
+    var uninstallingAppID: InstalledApp.ID?
+    var lastUninstall: AppUninstallResult?
+
     @ObservationIgnored var services: AppServices
     @ObservationIgnored private var lowSpacePolicy: LowSpaceAlertPolicy
     @ObservationIgnored private var thresholdTask: Task<Void, Never>?
@@ -154,6 +163,7 @@ final class AppModel {
     @ObservationIgnored var startupTask: Task<Void, Never>?
     @ObservationIgnored var healthTask: Task<Void, Never>?
     @ObservationIgnored var operationTask: Task<Void, Never>?
+    @ObservationIgnored var appsScanTask: Task<Void, Never>?
     /// A health check was asked for while one ran: it runs once more right after.
     @ObservationIgnored var healthRerunRequested = false
 

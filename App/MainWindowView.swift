@@ -18,6 +18,7 @@ struct MainWindowView: View {
             case .clean: CleanView()
             case .drives: DrivesView()
             case .history: HistoryView()
+            case .apps: AppsView()
             }
         }
         .frame(minWidth: 720, minHeight: 460)
