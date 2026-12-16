@@ -20,6 +20,8 @@ struct AppServices {
     let relocationJournal: RelocationJournal
     let relocator: Relocator
     let healthChecker: RelocationHealthChecker
+    let appInventory: AppInventory
+    let appUninstaller: AppUninstaller
 
     /// Built with the fallback `PATH` merge, so the app can start before the login shell has been asked.
     static func live() -> AppServices {
@@ -58,6 +60,10 @@ struct AppServices {
             apps: apps, runner: runner, space: space, sizes: sizes)
         let healthChecker = RelocationHealthChecker(
             home: home, store: relocationStore, journal: relocationJournal, apps: apps, runner: runner)
+        let appFolders = AppInventory.defaultAppFolders(home: home)
+        let appInventory = AppInventory(
+            appFolders: appFolders, home: home, sizes: sizes, selfBundleID: Bundle.main.bundleIdentifier)
+        let appUninstaller = AppUninstaller(appFolders: appFolders, home: home, apps: apps, trasher: WorkspaceTrasher())
         return AppServices(
             home: home, environment: environment, catalog: catalog,
             settingsStore: SettingsStore(defaults: .standard),
@@ -65,7 +71,8 @@ struct AppServices {
             scanService: scanService, cleaner: cleaner, trashEmptier: TrashEmptier(runner: runner),
             volumeSpace: space, runner: runner, driveMonitor: DriveMonitor(runner: runner),
             driveEraser: DriveEraser(runner: runner), relocationStore: relocationStore,
-            relocationJournal: relocationJournal, relocator: relocator, healthChecker: healthChecker)
+            relocationJournal: relocationJournal, relocator: relocator, healthChecker: healthChecker,
+            appInventory: appInventory, appUninstaller: appUninstaller)
     }
 
     /// The operations journal file, named in the "could not read" warning.
